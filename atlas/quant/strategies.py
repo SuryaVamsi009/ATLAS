@@ -19,6 +19,7 @@ from atlas.quant.features import (
     rsi,
     vwap,
 )
+from atlas.quant.strategy_spec import StrategySpec  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # Signal and Direction Types
@@ -627,6 +628,104 @@ def get_strategy(name: str, **kwargs) -> Strategy:
 
     Args:
         name: Strategy name ("orb", "vwap_reversion", "gap_fade")
+        **kwargs: Strategy parameters
+
+    Returns:
+        Strategy instance
+    """
+    if name not in STRATEGY_REGISTRY:
+        raise ValueError(f"Unknown strategy: {name}. Available: {list(STRATEGY_REGISTRY.keys())}")
+
+    return STRATEGY_REGISTRY[name](**kwargs)
+
+
+def list_strategies() -> list[str]:
+    """List available strategy names."""
+    return list(STRATEGY_REGISTRY.keys())
+
+
+# ---------------------------------------------------------------------------
+# Debit Spread Strategy (Playbook §6.2 - first family to test)
+# ---------------------------------------------------------------------------
+
+
+class DebitSpreadStrategy(Strategy):
+    """Debit Spread strategy for NIFTY weekly options.
+
+    Playbook §6.2: Debit spreads first (defined risk, cleanest target).
+    Structure: Bull call spread or Bear put spread.
+    Entry: Next session open after setup confirmed.
+    Exit: 60% of max profit target, 50% of debit stop, time exit 2 DTE or 5 days.
+    """
+
+    def __init__(
+        self,
+        spec: 'StrategySpec',
+        min_conviction: float = 0.6,
+    ):
+        from atlas.quant.strategy_spec import StrategySpec
+        super().__init__(spec.name, min_conviction=min_conviction)
+        self.spec = spec
+        self.max_positions = spec.max_concurrent_trades
+
+    def generate_signal(
+        self,
+        symbol: str,
+        bars: list[list[float]],
+        current_position: int = 0,
+    ) -> Signal | None:
+        # This strategy operates on option chains, not underlying bars directly.
+        # The actual signal generation happens in the backtest engine.
+        # Here we return a placeholder that the orchestrator can use.
+        if current_position != 0:
+            return None
+
+        # Check setup conditions (would evaluate spec.setup)
+        # For now, return a signal with metadata pointing to the spec
+        return Signal(
+            symbol=symbol,
+            direction=Direction.LONG,  # Direction depends on spread type
+            conviction=self.min_conviction,
+            horizon=Horizon.INTRADAY,  # Weekly options, intraday to swing
+            stop_distance=0,  # Calculated from spec
+            entry_price=None,
+            target_price=None,
+            metadata={
+                "strategy": "DEBIT_SPREAD",
+                "spec_name": self.spec.name,
+                "spec_version": self.spec.version,
+                "spec_hash": self.spec.spec_hash,
+                "family": self.spec.family.value,
+            },
+        )
+
+    def should_exit(
+        self,
+        symbol: str,
+        bars: list[list[float]],
+        current_position: int,
+    ) -> bool:
+        # Exit logic handled by backtest engine
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Strategy Registry
+# ---------------------------------------------------------------------------
+
+STRATEGY_REGISTRY: dict[str, type[Strategy]] = {
+    "orb": ORBStrategy,
+    "vwap_reversion": VWAPReversionStrategy,
+    "gap_fade": GapFadeStrategy,
+    "debit_spread": DebitSpreadStrategy,
+}
+
+
+def get_strategy(name: str, **kwargs) -> Strategy:
+    """Get strategy instance by name.
+
+    Args:
+        name: Strategy name ("orb", "vwap_reversion", "gap_fade", "debit_spread")
         **kwargs: Strategy parameters
 
     Returns:

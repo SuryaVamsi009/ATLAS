@@ -19,6 +19,20 @@ import yfinance as yf
 # Suppress yfinance warnings
 warnings.filterwarnings("ignore", category=FutureWarning, module="yfinance")
 
+# Import Fyers loader and other data modules
+try:
+    from atlas.quant.fyers_loader import FyersLoader
+except ImportError:
+    FyersLoader = None  # type: ignore
+
+try:
+    from atlas.quant.bhavcopy import BhavcopyIngester, ingest_bhavcopy_range
+    from atlas.quant.option_chain import OptionChainCollector, collect_once
+    from atlas.quant.reference_data import ReferenceDataManager, get_reference_manager
+    from atlas.quant.storage import StorageManager, get_storage
+except ImportError:
+    pass
+
 
 # ---------------------------------------------------------------------------
 # Data Loader Interface
@@ -638,3 +652,15 @@ if __name__ == "__main__":
     if bars:
         print(f"First bar: {bars[0]}")
         print(f"Last bar: {bars[-1]}")
+
+    # Test Fyers loader if available
+    if FyersLoader:
+        try:
+            fy = FyersLoader()
+            bars = fy.load("^NSEI", "1d", start, end)
+            print(f"\nFyers: Loaded {len(bars)} daily bars for Nifty 50")
+            if bars:
+                print(f"First bar: {bars[0]}")
+                print(f"Last bar: {bars[-1]}")
+        except Exception as e:
+            print(f"\nFyers test skipped: {e}")

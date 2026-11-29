@@ -29,7 +29,12 @@ dependencies = [
     "pyyaml>=6.0",
     "pandas>=2.0.0",
     "numpy>=1.24.0",
-    "yfinance>=0.2.0"
+    "yfinance>=0.2.0",
+    "fyers-apiv3>=3.0.0",
+    "jugad-data>=0.1.0",
+    "vollib>=1.1.0",
+    "py_vollib_vectorized>=1.0.0",
+    "duckdb>=1.0.0"
 ]
 
 [project.optional-dependencies]

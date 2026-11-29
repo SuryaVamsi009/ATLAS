@@ -62,3 +62,4 @@ market-scan/*.md
 bugs/
 
 coverage.xml
+.env
