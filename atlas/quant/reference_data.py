@@ -8,9 +8,9 @@ from __future__ import annotations
 import json
 import warnings
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pandas as pd
 
@@ -393,6 +393,21 @@ class ReferenceDataManager:
         while not self.is_trading_day(expiry):
             expiry -= timedelta(days=1)
         return expiry
+
+    def get_expiries(self, underlying: str, from_date: date, to_date: Optional[date] = None) -> list[date]:
+        """Get list of weekly expiries in date range for underlying."""
+        to_date = to_date or (from_date + timedelta(days=90))
+        expiries = []
+        current = from_date
+        while current <= to_date:
+            exp = self.get_weekly_expiry(current, underlying)
+            if exp > to_date:
+                break
+            if exp not in expiries:
+                expiries.append(exp)
+            # Move to next week
+            current = exp + timedelta(days=1)
+        return expiries
 
     # --- Persistence ---
     def save(self) -> None:
