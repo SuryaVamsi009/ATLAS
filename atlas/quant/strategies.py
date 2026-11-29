@@ -660,10 +660,12 @@ class DebitSpreadStrategy(Strategy):
 
     def __init__(
         self,
-        spec: 'StrategySpec',
+        spec: 'StrategySpec | None' = None,
         min_conviction: float = 0.6,
     ):
-        from atlas.quant.strategy_spec import StrategySpec
+        from atlas.quant.strategy_spec import StrategySpec, create_example_bull_call_spread
+        if spec is None:
+            spec = create_example_bull_call_spread()
         super().__init__(spec.name, min_conviction=min_conviction)
         self.spec = spec
         self.max_positions = spec.max_concurrent_trades
