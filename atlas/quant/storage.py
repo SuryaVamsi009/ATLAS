@@ -10,6 +10,7 @@ Layout (playbook §7):
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import warnings
 from contextlib import contextmanager
