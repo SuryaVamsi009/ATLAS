@@ -37,6 +37,32 @@ from atlas.quant.strategy_spec import (
 )
 
 # ---------------------------------------------------------------------------
+# Canonical option chain key builder
+# ---------------------------------------------------------------------------
+
+
+def leg_key(strike: float, option_type: str, expiry: date) -> str:
+    """Build a canonical key for option chain lookups.
+
+    Format: "{strike_int}_{option_type}_{expiry_iso}"
+    Example: "24100_CE_2026-01-13"
+
+    Normalizes strike to int (since strikes are round numbers) and includes
+    expiry to distinguish same strike/type across different expiries.
+
+    Args:
+        strike: Option strike price (e.g., 24100.0)
+        option_type: "CE" or "PE"
+        expiry: Option expiry date
+
+    Returns:
+        Canonical key string for chain dict lookups.
+    """
+    # Normalize strike to int (strikes are always round numbers like 24100)
+    strike_int = int(round(strike))
+    return f"{strike_int}_{option_type}_{expiry.isoformat()}"
+
+# ---------------------------------------------------------------------------
 # Era Rules (playbook §6.4: market-structure versioning)
 # ---------------------------------------------------------------------------
 
@@ -472,7 +498,7 @@ class BacktestEngine:
         # Current prices for each leg
         current_prices = {}
         for leg in pos.legs:
-            key = f"{leg['strike']}_{leg['option_type']}_{leg['expiry']}"
+            key = leg_key(leg["strike"], leg["option_type"], leg["expiry"])
             leg_data = chain_data.get(key)
             if leg_data:
                 # Use mid price for mark-to-market
@@ -485,7 +511,7 @@ class BacktestEngine:
 
         # Calculate current P&L
         current_value = sum(
-            current_prices.get(f"{leg['strike']}_{leg['option_type']}_{leg['expiry']}", 0)
+            current_prices.get(leg_key(leg["strike"], leg["option_type"], leg["expiry"]), 0)
             * leg["quantity"]
             for leg in pos.legs
         )
@@ -705,12 +731,13 @@ class BacktestEngine:
         position_legs = []
         for i, leg in enumerate(legs):
             filled = (leg_fill_status == "both") or i == 0
+            entry_key = leg_key(leg.strike, leg.option_type.value, leg.expiry)
             position_legs.append(
                 {
                     "strike": leg.strike,
                     "option_type": leg.option_type.value,
                     "action": leg.action,
-                    "entry_price": entry_prices.get(f"{leg.strike}_{leg.option_type.value}", 0),
+                    "entry_price": entry_prices.get(entry_key, 0),
                     "quantity": leg.quantity * lots if filled else 0,
                     "expiry": leg.expiry,
                     "filled": filled,
@@ -801,7 +828,8 @@ class BacktestEngine:
         # Simplified calculation
         net_debit = 0.0
         for leg in legs:
-            price = entry_prices.get(f"{leg.strike}_{leg.option_type.value}", 0)
+            key = leg_key(leg.strike, leg.option_type.value, leg.expiry)
+            price = entry_prices.get(key, 0)
             if leg.action == "BUY":
                 net_debit += price * leg.quantity
             else:
@@ -841,7 +869,8 @@ class BacktestEngine:
         # Simplified: assume width between strikes.
         net_debit = 0.0
         for leg in legs:
-            price = prices.get(f"{leg.strike}_{leg.option_type.value}", 0)
+            key = leg_key(leg.strike, leg.option_type.value, leg.expiry)
+            price = prices.get(key, 0)
             if leg.action == "BUY":
                 net_debit += price * leg.quantity
             else:
@@ -856,7 +885,8 @@ class BacktestEngine:
         """Max loss for credit spread = width - credit received."""
         net_debit = 0.0
         for leg in legs:
-            price = prices.get(f"{leg.strike}_{leg.option_type.value}", 0)
+            key = leg_key(leg.strike, leg.option_type.value, leg.expiry)
+            price = prices.get(key, 0)
             if leg.action == "BUY":
                 net_debit += price * leg.quantity
             else:
@@ -920,7 +950,7 @@ class BacktestEngine:
                 if not leg.get("filled", True):
                     continue
 
-                key = f"{leg['strike']}_{leg['option_type']}_{leg['expiry']}"
+                key = leg_key(leg["strike"], leg["option_type"], leg["expiry"])
                 price = exit_prices.get(key, 0)
 
                 # Exit action is opposite of entry

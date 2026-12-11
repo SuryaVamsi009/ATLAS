@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
-from atlas.backtest.engine import BacktestBar
+from atlas.backtest.engine import BacktestBar, leg_key
 from atlas.quant.data import DataLoader
 from atlas.quant.fyers_loader import FyersLoader
 from atlas.quant.option_chain import OptionChainCollector
@@ -80,7 +80,9 @@ class BacktestDataAdapter:
         """
         Load option chain for a specific expiry and date.
 
-        Returns dict keyed by '{strike}_{CE/PE}' with:
+        Returns dict keyed by canonical ``leg_key``, i.e.
+        '{strike_int}_{CE/PE}_{expiry_iso}' (e.g. ``"24100_CE_2026-01-13"``),
+        matching the engine's option-chain lookups:
         {
             'strike': float,
             'option_type': 'CE'/'PE',
@@ -104,12 +106,16 @@ class BacktestDataAdapter:
         if self.use_mock or self.option_chain_collector is None:
             chain = self._mock_option_chain(underlying, expiry, trade_date)
         else:
-            # Try to load from storage first
-            chain = self.storage.read_option_chain(underlying, trade_date, expiry)  # type: ignore[attr-defined]
+            # Try to load from storage first. StorageManager does not expose
+            # read_option_chain yet (see issue #72); guard against it so
+            # backtesting keeps working instead of crashing with AttributeError.
+            chain = {}
+            if hasattr(self.storage, "read_option_chain"):
+                chain = self.storage.read_option_chain(underlying, trade_date, expiry) or {}
             if not chain:
                 # Collect live (for paper trading) - collect_once returns count, not chain
                 # Fall back to mock for backtesting
-                chain = self._mock_option_chain(underlying, expiry, trade_date)  # type: ignore[attr-defined]
+                chain = self._mock_option_chain(underlying, expiry, trade_date)
 
         self._chain_cache[cache_key] = chain
         return chain
@@ -321,7 +327,7 @@ class BacktestDataAdapter:
                 bid = max(0.05, premium - spread / 2)
                 ask = premium + spread / 2
 
-                key = f"{strike}_{opt_type}"
+                key = leg_key(float(strike), opt_type, expiry)
                 chain[key] = {
                     "strike": float(strike),
                     "option_type": opt_type,
@@ -402,7 +408,7 @@ if __name__ == "__main__":
     # Test option chain
     chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
     print(f"\nOption chain: {len(chain)} contracts")
-    atm_key = "24000_CE"
+    atm_key = leg_key(24000, "CE", date(2026, 1, 13))
     if atm_key in chain:
         c = chain[atm_key]
         print(f"  ATM CE: bid={c['bid']} ask={c['ask']} iv={c['iv']} delta={c['delta']}")

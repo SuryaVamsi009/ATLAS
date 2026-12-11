@@ -20,28 +20,12 @@ from atlas.backtest.engine import (
     calculate_slippage,
     calculate_trade_costs,
     get_era_rule,
+    leg_key,
 )
 from atlas.quant.strategy_spec import (
     LegSpec,
     StrategySpec,
 )
-
-
-def leg_key(strike: float, option_type: str, expiry: date | None = None) -> str:
-    """Canonical key for option leg lookup.
-
-    The data adapter stores option chains keyed by '{strike}_{CE/PE}' without expiry.
-    Always use int(strike) for consistency with data_adapter._mock_option_chain.
-
-    Args:
-        strike: Strike price (will be converted to int for key)
-        option_type: 'CE' or 'PE'
-        expiry: Expiry date (NOT included in key - chain is per-expiry)
-
-    Returns:
-        Key string like '24100_CE'
-    """
-    return f"{int(strike)}_{option_type}"
 
 
 class AdaptiveBacktestEngine:
@@ -157,8 +141,11 @@ class AdaptiveBacktestEngine:
         # Current prices for each leg
         current_prices = {}
         for leg in pos.legs:
-            # Chain data keys are "{strike}_{CE/PE}" without expiry - use canonical leg_key
-            key = leg_key(leg["strike"], leg["option_type"])
+            # Chain data keys are canonical format with expiry
+            expiry = leg["expiry"]
+            if isinstance(expiry, str):
+                expiry = date.fromisoformat(expiry)
+            key = leg_key(leg["strike"], leg["option_type"], expiry)
             leg_data = chain_data.get(key)
             if leg_data:
                 # Use mid price for mark-to-market
@@ -171,7 +158,7 @@ class AdaptiveBacktestEngine:
 
         # Calculate current P&L
         current_value = sum(
-            current_prices.get(leg_key(leg["strike"], leg["option_type"]), 0) * leg["quantity"]
+            current_prices.get(leg_key(leg["strike"], leg["option_type"], expiry), 0) * leg["quantity"]
             for leg in pos.legs
         )
 
@@ -257,7 +244,7 @@ class AdaptiveBacktestEngine:
                     "strike": leg.strike,
                     "option_type": leg.option_type.value,
                     "action": leg.action,
-                    "entry_price": entry_prices.get(leg_key(leg.strike, leg.option_type.value), 0),
+                    "entry_price": entry_prices.get(leg_key(leg.strike, leg.option_type.value, leg.expiry), 0),
                     "quantity": leg.quantity * lots,
                     "expiry": leg.expiry,
                 }
@@ -342,8 +329,8 @@ class AdaptiveBacktestEngine:
         prices = {"entry_time": datetime.combine(trade_date, datetime.min.time())}
 
         for leg in legs:
-            # Chain data keys are "{strike}_{CE/PE}" without expiry
-            key = leg_key(leg.strike, leg.option_type.value)
+            # Chain data keys are canonical format with expiry
+            key = leg_key(leg.strike, leg.option_type.value, leg.expiry)
             leg_data = chain_data.get(key)
             if leg_data:
                 # Use mid price for entry
@@ -363,7 +350,7 @@ class AdaptiveBacktestEngine:
         chain_data = self.data_adapter.load_option_chain(underlying_symbol, expiry, trade_date)
 
         for leg in legs:
-            key = leg_key(leg.strike, leg.option_type.value)
+            key = leg_key(leg.strike, leg.option_type.value, leg.expiry)
             leg_data = chain_data.get(key)
             if not leg_data:
                 return False
@@ -396,7 +383,7 @@ class AdaptiveBacktestEngine:
         """Calculate net debit/credit, max profit/loss, stop, target, time exit."""
         net_debit = 0.0
         for leg in legs:
-            price = entry_prices.get(leg_key(leg.strike, leg.option_type.value), 0)
+            price = entry_prices.get(leg_key(leg.strike, leg.option_type.value, leg.expiry), 0)
             if leg.action == "BUY":
                 net_debit += price * leg.quantity
             else:
@@ -484,8 +471,11 @@ class AdaptiveBacktestEngine:
         lot_size = self.era_rule.lot_size if self.era_rule else 65
 
         for leg in pos.legs:
-            # Chain data keys are "{strike}_{CE/PE}" without expiry - use canonical leg_key
-            key = leg_key(leg["strike"], leg["option_type"])
+            # Chain data keys are canonical format with expiry
+            expiry = leg["expiry"]
+            if isinstance(expiry, str):
+                expiry = date.fromisoformat(expiry)
+            key = leg_key(leg["strike"], leg["option_type"], expiry)
             price = exit_prices.get(key, 0)
 
             exit_action = "SELL" if leg["action"] == "BUY" else "BUY"

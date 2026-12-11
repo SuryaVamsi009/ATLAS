@@ -6,16 +6,22 @@ No source changes to the engine.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
-from atlas.backtest.data_adapter import create_backtest_adapter, make_data_loader
+from atlas.backtest.data_adapter import (
+    BacktestDataAdapter,
+    create_backtest_adapter,
+    make_data_loader,
+)
 from atlas.backtest.engine import (
     DEFAULT_COST_CONFIG,
     BacktestEngine,
     CostConfig,
+    Position,
     calculate_slippage,
     calculate_trade_costs,
     get_era_rule,
+    leg_key,
 )
 from atlas.quant.strategy_spec import (
     LegSpec,
@@ -220,12 +226,12 @@ class TestBacktestMockAdapterFeatures:
         adapter = create_backtest_adapter(use_mock=True)
         chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
         assert len(chain) > 0
-        assert "24000_CE" in chain
-        c = chain["24000_CE"]
+        # New canonical key format includes expiry
+        assert "24000_CE_2026-01-13" in chain
+        c = chain["24000_CE_2026-01-13"]
         assert c["bid"] > 0
         assert c["ask"] > c["bid"]
         assert c["option_type"] == "CE"
-
 
 class TestBacktestRegimeForwardOnly:
     """Tests for the forward-only regime tagging guarantee (issue #97)."""
@@ -342,3 +348,136 @@ class TestBacktestRegimeForwardOnly:
         expected_tag = engine._get_regime_tag(trade_date, bars_up_to)
 
         assert pos.regime_tag == expected_tag
+    def test_load_option_chain_falls_back_when_storage_missing_read_option_chain(self, tmp_path):
+        """StorageManager.read_option_chain does not exist yet (issue #72).
+
+        load_option_chain must not crash with AttributeError; it should fall
+        back to the mock chain and still return canonical keys.
+        """
+        from atlas.quant.storage import StorageManager
+
+        class _DummyCollector:
+            pass
+
+        adapter = BacktestDataAdapter(
+            storage=StorageManager(base_dir=str(tmp_path / "storage")),
+            option_chain_collector=_DummyCollector(),
+            use_mock=False,
+        )
+        chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
+        assert len(chain) > 0
+        # Canonical key format (with expiry) is returned even via the fallback
+        assert "24000_CE_2026-01-13" in chain
+        c = chain["24000_CE_2026-01-13"]
+        assert c["bid"] > 0
+        assert c["ask"] > c["bid"]
+
+
+class TestCanonicalKeyIntegration:
+    """Test that the canonical key format works end-to-end from adapter to engine."""
+
+    def test_adapter_chain_and_engine_lookup_match(self):
+        """Verify that chain keys from adapter match engine's lookup keys.
+
+        This is the core fix for issue #96: the adapter and engine now use
+        the same canonical key format via leg_key().
+        """
+        adapter = create_backtest_adapter(use_mock=True)
+        chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
+
+        # Verify chain uses canonical keys with expiry
+        assert "24000_CE_2026-01-13" in chain
+        assert "24000_PE_2026-01-13" in chain
+        assert "24100_CE_2026-01-13" in chain
+
+        # Build a two-leg position like the issue describes
+        spec = make_spec()
+        engine = make_engine(spec, seed=42)
+        engine.era_rule = get_era_rule(date(2026, 1, 5))
+
+        # Create a position with the same legs as the spec
+        pos = Position(
+            spec=spec,
+            entry_date=date(2026, 1, 5),
+            entry_time=datetime(2026, 1, 5, 9, 15),
+            legs=[
+                {
+                    "strike": 24100.0,
+                    "option_type": "CE",
+                    "action": "BUY",
+                    "entry_price": 150.0,
+                    "quantity": 1,
+                    "expiry": date(2026, 1, 13),
+                    "filled": True,
+                },
+                {
+                    "strike": 24200.0,
+                    "option_type": "CE",
+                    "action": "SELL",
+                    "entry_price": 100.0,
+                    "quantity": 1,
+                    "expiry": date(2026, 1, 13),
+                    "filled": True,
+                },
+            ],
+            net_debit=50.0,
+            max_profit=5000.0,
+            max_loss=50.0,
+            stop_price=25.0,
+            target_price=3050.0,
+            time_exit_date=date(2026, 1, 11),
+            regime_tag="era_2026_jan_onward",
+            leg_fill_status="both",
+        )
+
+        # Mock chain loading to return our test chain
+        engine._load_chain_for_position = lambda p, d: chain
+
+        # Check exit - this tests that the key lookup works
+        # The position may not exit on first bar (no exit condition met yet),
+        # but we can verify prices ARE found by checking internal logic
+        chain_data = engine._load_chain_for_position(pos, date(2026, 1, 5))
+
+        # Verify both leg keys are found in chain data using canonical format
+        key1 = leg_key(24100.0, "CE", date(2026, 1, 13))
+        key2 = leg_key(24200.0, "CE", date(2026, 1, 13))
+
+        assert key1 in chain_data, f"Key {key1} should be in chain"
+        assert key2 in chain_data, f"Key {key2} should be in chain"
+
+        # Verify mid prices are valid (> 0)
+        mid1 = (chain_data[key1].get("bid", 0) + chain_data[key1].get("ask", 0)) / 2
+        mid2 = (chain_data[key2].get("bid", 0) + chain_data[key2].get("ask", 0)) / 2
+
+        assert mid1 > 0, f"Mid price for {key1} should be > 0"
+        assert mid2 > 0, f"Mid price for {key2} should be > 0"
+
+        # Now test that _check_exit builds current_prices correctly (doesn't return empty)
+        # We can't easily test the internal current_prices dict, but we can verify
+        # that if an exit condition IS met, it works
+
+        # Test close_position with these prices works
+        exit_prices = {key1: mid1, key2: mid2}
+        closed = engine._close_position(
+            pos, "target", datetime(2026, 1, 10, 15, 30), exit_prices, 0.0
+        )
+
+        # Gross P&L should be non-zero (both legs priced)
+        assert closed.gross_pnl != 0.0, "Gross P&L should be non-zero when both legs priced"
+
+        # Both legs should have contributed to exit
+        assert len(closed.legs) == 2
+        assert closed.legs[0]["filled"] is True
+        assert closed.legs[1]["filled"] is True
+
+        # Now test a time exit scenario on the time_exit_date
+        result = engine._check_exit(pos, date(2026, 1, 11), "NIFTY")  # time_exit_date
+        assert result is not None, "Time exit should trigger"
+        exit_reason, exit_time, exit_prices, stop_fill_price = result
+        assert exit_reason == "time"
+
+        # Verify both legs have prices in exit_prices
+        assert key1 in exit_prices
+        assert key2 in exit_prices
+        assert exit_prices[key1] > 0
+        assert exit_prices[key2] > 0
