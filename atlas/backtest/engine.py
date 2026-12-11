@@ -389,14 +389,9 @@ class BacktestEngine:
             # 1. Check exits for open positions
             self._process_exits(trade_date, underlying_symbol)
 
-            # 2. Evaluate setups for new entries
-            self._process_entries(trade_date, underlying_symbol, underlying_bars)
-
-            # 3. Record equity
-            self.equity_curve.append((trade_date, self.capital))
-
-            # Q-6: circuit-breaker — halt new entries on drawdown breach,
+            # 2. Q-6: circuit-breaker — halt new entries on drawdown breach,
             # but keep processing exits for existing positions.
+            # Check AFTER exits (which update capital) but BEFORE entries.
             if (
                 not self.halted
                 and self.circuit_breaker_max_dd_pct is not None
@@ -411,6 +406,12 @@ class BacktestEngine:
                         f"circuit_breaker_max_dd_pct breached: "
                         f"drawdown {dd:.4%} >= {self.circuit_breaker_max_dd_pct:.4%}"
                     )
+
+            # 3. Evaluate setups for new entries (skipped if halted)
+            self._process_entries(trade_date, underlying_symbol, underlying_bars)
+
+            # 4. Record equity
+            self.equity_curve.append((trade_date, self.capital))
 
         return self._compile_result(start_date, end_date)
 
@@ -877,41 +878,77 @@ class BacktestEngine:
         exit_costs = 0.0
         exit_slippage = 0.0
 
-        for leg in pos.legs:
-            # One-leg-fill contingency: exit only the filled leg(s).
-            # If leg2 never filled, leg1 is exited alone with per-leg slippage.
-            if not leg.get("filled", True):
-                continue
+        # Intrabar stop slippage (Q-8): when stop_fill_price > 0, the position
+        # exited via stop with intrabar slippage applied. Use the position-level
+        # stop_fill_price (which already includes slippage) as the exit value
+        # instead of per-leg mid prices.
+        use_stop_fill = stop_fill_price > 0.0 and exit_reason == "stop"
 
-            key = f"{leg['strike']}_{leg['option_type']}_{leg['expiry']}"
-            price = exit_prices.get(key, 0)
+        if not use_stop_fill:
+            for leg in pos.legs:
+                # One-leg-fill contingency: exit only the filled leg(s).
+                # If leg2 never filled, leg1 is exited alone with per-leg slippage.
+                if not leg.get("filled", True):
+                    continue
 
-            # Exit action is opposite of entry
-            exit_action = "SELL" if leg["action"] == "BUY" else "BUY"
+                key = f"{leg['strike']}_{leg['option_type']}_{leg['expiry']}"
+                price = exit_prices.get(key, 0)
 
-            costs = calculate_trade_costs(
-                side=exit_action,
-                quantity=leg["quantity"],
-                premium=price,
-                lot_size=self.era_rule.lot_size,  # type: ignore[union-attr]
-                config=self.cost_config,
-            )
-            slippage = calculate_slippage(
-                premium=price,
-                lot_size=self.era_rule.lot_size,  # type: ignore[union-attr]
-                quantity=leg["quantity"],
-                bps=self.cost_config.slippage_bps_per_side,
-                side=exit_action,
-            )
+                # Exit action is opposite of entry
+                exit_action = "SELL" if leg["action"] == "BUY" else "BUY"
 
-            leg_value = price * leg["quantity"] * self.era_rule.lot_size  # type: ignore[union-attr]
-            if exit_action == "SELL":
-                exit_value += leg_value
-            else:
-                exit_value -= leg_value
+                costs = calculate_trade_costs(
+                    side=exit_action,
+                    quantity=leg["quantity"],
+                    premium=price,
+                    lot_size=self.era_rule.lot_size,  # type: ignore[union-attr]
+                    config=self.cost_config,
+                )
+                slippage = calculate_slippage(
+                    premium=price,
+                    lot_size=self.era_rule.lot_size,  # type: ignore[union-attr]
+                    quantity=leg["quantity"],
+                    bps=self.cost_config.slippage_bps_per_side,
+                    side=exit_action,
+                )
 
-            exit_costs += costs["total"]
-            exit_slippage += slippage
+                leg_value = price * leg["quantity"] * self.era_rule.lot_size  # type: ignore[union-attr]
+                if exit_action == "SELL":
+                    exit_value += leg_value
+                else:
+                    exit_value -= leg_value
+
+                exit_costs += costs["total"]
+                exit_slippage += slippage
+        else:
+            # Stop exit with intrabar slippage: stop_fill_price is the position-level
+            # premium (already scaled by lots) at which the stop filled.
+            # Convert to notional by multiplying with lot_size.
+            lot_size = self.era_rule.lot_size  # type: ignore[union-attr]
+            exit_value = stop_fill_price * lot_size
+            # For stop exits with intrabar slippage, exit costs/slippage are
+            # already embedded in the stop_fill_price (worse than stop price).
+            # We still charge normal statutory costs on the fill price.
+            for leg in pos.legs:
+                if not leg.get("filled", True):
+                    continue
+                exit_action = "SELL" if leg["action"] == "BUY" else "BUY"
+                # Use stop_fill_price / total_lots as approximate per-leg price for cost calc
+                total_qty = sum(leg_["quantity"] for leg_ in pos.legs if leg_.get("filled", True))
+                if total_qty > 0:
+                    approx_price = stop_fill_price / total_qty
+                else:
+                    approx_price = 0.0
+                costs = calculate_trade_costs(
+                    side=exit_action,
+                    quantity=leg["quantity"],
+                    premium=approx_price,
+                    lot_size=lot_size,
+                    config=self.cost_config,
+                )
+                exit_costs += costs["total"]
+                # Slippage is already in stop_fill_price; don't double-count
+                # exit_slippage += 0.0
 
         # Net P&L
         entry_value = pos.net_debit * self.era_rule.lot_size  # type: ignore[union-attr]
@@ -1123,19 +1160,22 @@ class BacktestEngine:
         }
 
     def _max_drawdown_from_pnl(self, pnls: list[float]) -> float:
-        """Max drawdown on a cumulative PnL curve starting at 0.
+        """Max drawdown on a cumulative PnL curve starting at initial_capital.
 
         Used for per-era drawdown where no per-era equity curve exists; each
         era's curve is built from that era's trades in chronological order.
+        The equity at any point is initial_capital + cumulative_pnl.
         """
-        peak = 0.0
-        running = 0.0
+        peak_pnl = 0.0
+        running_pnl = 0.0
         max_dd = 0.0
         for pnl in pnls:
-            running += pnl
-            if running > peak:
-                peak = running
-            dd = (peak - running) / peak if peak > 0 else 0.0
+            running_pnl += pnl
+            if running_pnl > peak_pnl:
+                peak_pnl = running_pnl
+            peak_equity = self.initial_capital + peak_pnl
+            current_equity = self.initial_capital + running_pnl
+            dd = (peak_equity - current_equity) / peak_equity if peak_equity > 0 else 0.0
             if dd > max_dd:
                 max_dd = dd
         return max_dd

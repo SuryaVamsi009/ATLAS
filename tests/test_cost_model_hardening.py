@@ -101,24 +101,24 @@ class TestBidAskModel:
         assert result.ask == ask
         assert result.spread_bps == pytest.approx((ask - bid) / ((bid + ask) / 2) * 10000.0)
 
-    def test_buy_uses_bid_for_slippage(self):
+    def test_buy_uses_ask_for_slippage(self):
         model = CostModel()
         base = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE)
-        bid, ask = 90.0, 110.0  # BUY slippage priced off bid (90 < premium 100)
+        bid, ask = 90.0, 110.0  # BUY slippage priced off ask (110 > premium 100)
         result = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, bid=bid, ask=ask)
-        assert result.slippage < base.slippage
-        assert result.slippage == pytest.approx(
-            bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
-        )
-
-    def test_sell_uses_ask_for_slippage(self):
-        model = CostModel()
-        base = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE)
-        bid, ask = 90.0, 110.0  # SELL slippage priced off ask (110 > premium 100)
-        result = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, bid=bid, ask=ask)
         assert result.slippage > base.slippage
         assert result.slippage == pytest.approx(
             ask * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
+        )
+
+    def test_sell_uses_bid_for_slippage(self):
+        model = CostModel()
+        base = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE)
+        bid, ask = 90.0, 110.0  # SELL slippage priced off bid (90 < premium 100)
+        result = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, bid=bid, ask=ask)
+        assert result.slippage < base.slippage
+        assert result.slippage == pytest.approx(
+            bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
         )
 
     def test_notional_still_uses_premium(self):
@@ -227,10 +227,10 @@ class TestRoundTripLeggingSlippage:
         )
         assert rt["entry"].bid == leg1_bid and rt["entry"].ask == leg1_ask
         assert rt["exit"].bid == leg2_bid and rt["exit"].ask == leg2_ask
-        # Entry BUY slippage off leg1 bid (99), exit SELL slippage off leg2 ask (121).
+        # Entry BUY slippage off leg1 ask (101), exit SELL slippage off leg2 bid (119).
         assert rt["entry"].slippage == pytest.approx(
-            leg1_bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
+            leg1_ask * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
         )
         assert rt["exit"].slippage == pytest.approx(
-            leg2_ask * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
+            leg2_bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
         )

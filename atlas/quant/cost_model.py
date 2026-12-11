@@ -147,8 +147,8 @@ class CostModel:
             mid = (bid + ask) / 2.0
             if mid > 0:
                 spread_bps = (ask - bid) / mid * 10000.0
-            # BUY slippages off the bid, SELL slippages off the ask.
-            slippage_price = bid if side == "BUY" else ask
+            # BUY pays ask (crosses spread), SELL receives bid.
+            slippage_price = ask if side == "BUY" else bid
         slippage = self._calculate_slippage(slippage_price, lot_size, quantity, bps, side)
 
         return CostResult(
