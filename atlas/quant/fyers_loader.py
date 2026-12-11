@@ -13,7 +13,6 @@ import os
 import warnings
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -28,11 +27,12 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 
 # Try to import fyers_apiv3
 try:
-    from fyers_apiv3 import fyersModel
+    from fyers_apiv3 import fyers_model
+
     FYERS_AVAILABLE = True
 except ImportError:
     FYERS_AVAILABLE = False
-    fyersModel = None
+    fyers_model = None
 
 
 class FyersLoader(DataLoader):
@@ -88,7 +88,7 @@ class FyersLoader(DataLoader):
         if not self.client_id or not self.access_token:
             raise ValueError("FYERS_CLIENT_ID and FYERS_ACCESS_TOKEN must be set in .env")
 
-        self.fyers = fyersModel.FyersModel(
+        self.fyers = fyers_model.FyersModel(
             client_id=self.client_id,
             token=self.access_token,
             is_async=False,
@@ -152,31 +152,37 @@ class FyersLoader(DataLoader):
 
         # Fetch from Fyers
         try:
-            result = self.fyers.history({
-                "symbol": fyers_symbol,
-                "resolution": fyers_resolution,
-                "date_format": "1",  # epoch timestamp
-                "range_from": start.strftime("%Y-%m-%d"),
-                "range_to": end.strftime("%Y-%m-%d"),
-                "cont_flag": "1",  # continuous contracts for F&O
-            })
+            result = self.fyers.history(
+                {
+                    "symbol": fyers_symbol,
+                    "resolution": fyers_resolution,
+                    "date_format": "1",  # epoch timestamp
+                    "range_from": start.strftime("%Y-%m-%d"),
+                    "range_to": end.strftime("%Y-%m-%d"),
+                    "cont_flag": "1",  # continuous contracts for F&O
+                }
+            )
 
             if result.get("s") != "ok" or "candles" not in result:
-                print(f"Error fetching data for {symbol} {timeframe}: {result.get('message', 'Unknown error')}")
+                print(
+                    f"Error fetching data for {symbol} {timeframe}: {result.get('message', 'Unknown error')}"
+                )
                 return []
 
             bars = []
             for candle in result["candles"]:
                 # Fyers returns: [timestamp, open, high, low, close, volume]
                 timestamp_epoch = int(candle[0])
-                bars.append([
-                    timestamp_epoch * 1000,  # Convert to milliseconds
-                    float(candle[1]),
-                    float(candle[2]),
-                    float(candle[3]),
-                    float(candle[4]),
-                    float(candle[5]),
-                ])
+                bars.append(
+                    [
+                        timestamp_epoch * 1000,  # Convert to milliseconds
+                        float(candle[1]),
+                        float(candle[2]),
+                        float(candle[3]),
+                        float(candle[4]),
+                        float(candle[5]),
+                    ]
+                )
 
             # Cache if enabled
             if self.cache_dir and bars:
@@ -192,18 +198,54 @@ class FyersLoader(DataLoader):
         """Get list of available symbols (Nifty 50 + indices)."""
         # Return common Nifty 50 symbols in Fyers format
         nifty50 = [
-            "NSE:RELIANCE-EQ", "NSE:TCS-EQ", "NSE:HDFCBANK-EQ", "NSE:ICICIBANK-EQ",
-            "NSE:INFY-EQ", "NSE:HINDUNILVR-EQ", "NSE:ITC-EQ", "NSE:SBIN-EQ",
-            "NSE:BHARTIARTL-EQ", "NSE:KOTAKBANK-EQ", "NSE:LT-EQ", "NSE:AXISBANK-EQ",
-            "NSE:ASIANPAINT-EQ", "NSE:MARUTI-EQ", "NSE:SUNPHARMA-EQ", "NSE:TITAN-EQ",
-            "NSE:ULTRACEMCO-EQ", "NSE:WIPRO-EQ", "NSE:NESTLEIND-EQ", "NSE:POWERGRID-EQ",
-            "NSE:NTPC-EQ", "NSE:TECHM-EQ", "NSE:TATAMOTORS-EQ", "NSE:BAJFINANCE-EQ",
-            "NSE:HCLTECH-EQ", "NSE:ADANIENT-EQ", "NSE:ADANIPORTS-EQ", "NSE:COALINDIA-EQ",
-            "NSE:GRASIM-EQ", "NSE:JSWSTEEL-EQ", "NSE:ONGC-EQ", "NSE:BPCL-EQ",
-            "NSE:CIPLA-EQ", "NSE:DRREDDY-EQ", "NSE:EICHERMOT-EQ", "NSE:HEROMOTOCO-EQ",
-            "NSE:INDUSINDBK-EQ", "NSE:BAJAJFINSV-EQ", "NSE:TATACONSUM-EQ", "NSE:DIVISLAB-EQ",
-            "NSE:APOLLOHOSP-EQ", "NSE:BRITANNIA-EQ", "NSE:SHRIRAMFIN-EQ", "NSE:SBILIFE-EQ",
-            "NSE:HDFCLIFE-EQ", "NSE:M&M-EQ", "NSE:TATASTEEL-EQ", "NSE:HINDALCO-EQ",
+            "NSE:RELIANCE-EQ",
+            "NSE:TCS-EQ",
+            "NSE:HDFCBANK-EQ",
+            "NSE:ICICIBANK-EQ",
+            "NSE:INFY-EQ",
+            "NSE:HINDUNILVR-EQ",
+            "NSE:ITC-EQ",
+            "NSE:SBIN-EQ",
+            "NSE:BHARTIARTL-EQ",
+            "NSE:KOTAKBANK-EQ",
+            "NSE:LT-EQ",
+            "NSE:AXISBANK-EQ",
+            "NSE:ASIANPAINT-EQ",
+            "NSE:MARUTI-EQ",
+            "NSE:SUNPHARMA-EQ",
+            "NSE:TITAN-EQ",
+            "NSE:ULTRACEMCO-EQ",
+            "NSE:WIPRO-EQ",
+            "NSE:NESTLEIND-EQ",
+            "NSE:POWERGRID-EQ",
+            "NSE:NTPC-EQ",
+            "NSE:TECHM-EQ",
+            "NSE:TATAMOTORS-EQ",
+            "NSE:BAJFINANCE-EQ",
+            "NSE:HCLTECH-EQ",
+            "NSE:ADANIENT-EQ",
+            "NSE:ADANIPORTS-EQ",
+            "NSE:COALINDIA-EQ",
+            "NSE:GRASIM-EQ",
+            "NSE:JSWSTEEL-EQ",
+            "NSE:ONGC-EQ",
+            "NSE:BPCL-EQ",
+            "NSE:CIPLA-EQ",
+            "NSE:DRREDDY-EQ",
+            "NSE:EICHERMOT-EQ",
+            "NSE:HEROMOTOCO-EQ",
+            "NSE:INDUSINDBK-EQ",
+            "NSE:BAJAJFINSV-EQ",
+            "NSE:TATACONSUM-EQ",
+            "NSE:DIVISLAB-EQ",
+            "NSE:APOLLOHOSP-EQ",
+            "NSE:BRITANNIA-EQ",
+            "NSE:SHRIRAMFIN-EQ",
+            "NSE:SBILIFE-EQ",
+            "NSE:HDFCLIFE-EQ",
+            "NSE:M&M-EQ",
+            "NSE:TATASTEEL-EQ",
+            "NSE:HINDALCO-EQ",
         ]
         # Add indices
         indices = ["NSE:NIFTY50-INDEX", "NSE:NIFTYBANK-INDEX", "NSE:NIFTYFINSERVICE-INDEX"]
@@ -220,7 +262,7 @@ class FyersLoader(DataLoader):
         """
         fyers_symbols = [self._map_symbol(s) for s in symbols]
         # Fyers API expects comma-separated string
-        return self.fyers.quotes({"symbols": ','.join(fyers_symbols)})
+        return self.fyers.quotes({"symbols": ",".join(fyers_symbols)})  # type: ignore[no-any-return]
 
     def get_option_chain(self, symbol: str, strike_count: int = 10) -> dict:
         """Get option chain for a symbol.
@@ -233,10 +275,12 @@ class FyersLoader(DataLoader):
             Option chain data
         """
         fyers_symbol = self._map_symbol(symbol)
-        return self.fyers.optionchain({
-            "symbol": fyers_symbol,
-            "strikecount": strike_count,
-        })
+        return self.fyers.optionchain(  # type: ignore[no-any-return]
+            {
+                "symbol": fyers_symbol,
+                "strikecount": strike_count,
+            }
+        )
 
     def get_expired_fo_data(
         self,
@@ -299,7 +343,7 @@ class FyersLoader(DataLoader):
             if filtered.empty:
                 return None
 
-            return filtered[["timestamp", "open", "high", "low", "close", "volume"]].values.tolist()
+            return filtered[["timestamp", "open", "high", "low", "close", "volume"]].values.tolist()  # type: ignore[no-any-return]
 
         except Exception:
             return None

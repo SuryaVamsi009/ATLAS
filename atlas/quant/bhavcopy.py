@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import gzip
 import io
-import os
 import warnings
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -52,15 +51,40 @@ class BhavcopyIngester:
 
         # NSE holidays (2024-2026) - add more as needed
         self.holidays = {
-            date(2024, 1, 26), date(2024, 3, 8), date(2024, 3, 25), date(2024, 3, 29),
-            date(2024, 4, 11), date(2024, 4, 17), date(2024, 5, 1), date(2024, 6, 17),
-            date(2024, 7, 17), date(2024, 8, 15), date(2024, 10, 2), date(2024, 11, 1),
-            date(2024, 11, 15), date(2024, 12, 25),
-            date(2025, 1, 26), date(2025, 2, 26), date(2025, 3, 14), date(2025, 3, 31),
-            date(2025, 4, 10), date(2025, 4, 14), date(2025, 4, 18), date(2025, 5, 1),
-            date(2025, 6, 7), date(2025, 8, 15), date(2025, 8, 27), date(2025, 10, 2),
-            date(2025, 10, 21), date(2025, 10, 22), date(2025, 11, 5), date(2025, 12, 25),
-            date(2026, 1, 26), date(2026, 2, 26), date(2026, 3, 14), date(2026, 3, 31),
+            date(2024, 1, 26),
+            date(2024, 3, 8),
+            date(2024, 3, 25),
+            date(2024, 3, 29),
+            date(2024, 4, 11),
+            date(2024, 4, 17),
+            date(2024, 5, 1),
+            date(2024, 6, 17),
+            date(2024, 7, 17),
+            date(2024, 8, 15),
+            date(2024, 10, 2),
+            date(2024, 11, 1),
+            date(2024, 11, 15),
+            date(2024, 12, 25),
+            date(2025, 1, 26),
+            date(2025, 2, 26),
+            date(2025, 3, 14),
+            date(2025, 3, 31),
+            date(2025, 4, 10),
+            date(2025, 4, 14),
+            date(2025, 4, 18),
+            date(2025, 5, 1),
+            date(2025, 6, 7),
+            date(2025, 8, 15),
+            date(2025, 8, 27),
+            date(2025, 10, 2),
+            date(2025, 10, 21),
+            date(2025, 10, 22),
+            date(2025, 11, 5),
+            date(2025, 12, 25),
+            date(2026, 1, 26),
+            date(2026, 2, 26),
+            date(2026, 3, 14),
+            date(2026, 3, 31),
         }
 
     def is_trading_day(self, d: date) -> bool:
@@ -101,7 +125,7 @@ class BhavcopyIngester:
             try:
                 req = Request(url, headers=headers)
                 with urlopen(req, timeout=30) as resp:
-                    content = resp.read()
+                    content: bytes = resp.read()  # type: ignore[assignment]
                     if len(content) < 100:  # Too small, likely error page
                         return None
                     self.stats["files_downloaded"] += 1
@@ -181,7 +205,9 @@ class BhavcopyIngester:
 
             # Convert expiry to date
             if "expiry" in df.columns:
-                df["expiry"] = pd.to_datetime(df["expiry"], format="%d-%b-%Y", errors="coerce").dt.date
+                df["expiry"] = pd.to_datetime(
+                    df["expiry"], format="%d-%b-%Y", errors="coerce"
+                ).dt.date
 
             # Convert trade_date to date
             if "trade_date" in df.columns:
@@ -215,7 +241,7 @@ class BhavcopyIngester:
         if df is None or df.empty:
             return pd.DataFrame()
 
-        original_rows = len(df)
+        len(df)
 
         # Remove duplicates (same symbol, expiry, strike, option_type)
         subset_cols = ["symbol", "expiry", "strike", "option_type"]
@@ -228,7 +254,7 @@ class BhavcopyIngester:
 
         # Check for gaps in strikes per symbol/expiry/option_type
         if all(c in df.columns for c in ["symbol", "expiry", "strike", "option_type"]):
-            for (sym, exp, opt), group in df.groupby(["symbol", "expiry", "option_type"]):
+            for (sym, _exp, _opt), group in df.groupby(["symbol", "expiry", "option_type"]):
                 strikes = sorted(group["strike"].dropna().unique())
                 if len(strikes) > 1:
                     # Check for missing strikes (assuming 50-point intervals for indices)
@@ -270,8 +296,20 @@ class BhavcopyIngester:
             partition_file = date_dir / f"symbol={symbol_safe}.parquet"
 
             # Prepare data for writing
-            write_cols = ["symbol", "expiry", "strike", "option_type", "open", "high", "low",
-                          "close", "settle", "volume", "oi", "trade_date"]
+            write_cols = [
+                "symbol",
+                "expiry",
+                "strike",
+                "option_type",
+                "open",
+                "high",
+                "low",
+                "close",
+                "settle",
+                "volume",
+                "oi",
+                "trade_date",
+            ]
             available_cols = [c for c in write_cols if c in group.columns]
             write_df = group[available_cols].copy()
 
@@ -346,7 +384,7 @@ class BhavcopyIngester:
             self.ingest_date(current)
             current += timedelta(days=1)
 
-        print(f"\nIngestion complete:")
+        print("\nIngestion complete:")
         print(f"  Files downloaded: {self.stats['files_downloaded']}")
         print(f"  Files failed: {self.stats['files_failed']}")
         print(f"  Rows written: {self.stats['rows_written']}")

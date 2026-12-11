@@ -11,16 +11,15 @@ Implements:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Callable, Optional
+from typing import Any
 
 import numpy as np
-import pandas as pd
 from scipy import stats
 
 from atlas.backtest.engine import BacktestEngine, BacktestResult, StrategySpec
-
 
 # ---------------------------------------------------------------------------
 # Deflated Sharpe Ratio (Bailey & López de Prado, 2014)
@@ -51,7 +50,10 @@ def deflated_sharpe_ratio(
 
     # Expected maximum Sharpe under null (n_trials independent tests)
     # Using extreme value theory approximation
-    em = se * (np.sqrt(2 * np.log(n_trials)) - (np.log(np.log(n_trials)) + np.log(4 * np.pi)) / (2 * np.sqrt(2 * np.log(n_trials))))
+    em = se * (
+        np.sqrt(2 * np.log(n_trials))
+        - (np.log(np.log(n_trials)) + np.log(4 * np.pi)) / (2 * np.sqrt(2 * np.log(n_trials)))
+    )
 
     # Deflated Sharpe
     dsr = (sharpe - em) / se
@@ -82,6 +84,7 @@ def probability_of_backtest_overfitting(
 @dataclass
 class NullTestResult:
     """Result of null test comparison."""
+
     strategy_metric: float
     null_mean: float
     null_std: float
@@ -100,7 +103,9 @@ def run_null_tests(
     Per playbook §6.5: "A strategy must beat them."
     """
     # Run actual strategy
-    real_result = engine.run(engine.current_date or date.today(), date.today() + timedelta(days=365))
+    real_result = engine.run(
+        engine.current_date or date.today(), date.today() + timedelta(days=365)
+    )
     real_metric = real_result.metrics.get(metric, 0)
 
     # Run random entry simulations
@@ -108,7 +113,9 @@ def run_null_tests(
     for _ in range(n_simulations):
         # Create modified engine with random entry
         random_engine = _create_null_engine(engine)
-        null_result = random_engine.run(engine.current_date or date.today(), date.today() + timedelta(days=365))
+        null_result = random_engine.run(
+            engine.current_date or date.today(), date.today() + timedelta(days=365)
+        )
         null_metrics.append(null_result.metrics.get(metric, 0))
 
     null_mean = np.mean(null_metrics)
@@ -142,9 +149,10 @@ def _create_null_engine(engine: BacktestEngine) -> BacktestEngine:
 @dataclass
 class WalkForwardResult:
     """Walk-forward validation result."""
+
     in_sample_metrics: dict[str, float]
     out_of_sample_metrics: dict[str, float]
-    holdout_metrics: Optional[dict[str, float]]
+    holdout_metrics: dict[str, float] | None
     degradation_pct: float  # OOS vs IS degradation
     passed: bool
 
@@ -178,7 +186,9 @@ def run_walk_forward(
         is_start = start_date + timedelta(days=i * split_size)
         is_end = start_date + timedelta(days=(i + 1) * split_size - 1)
         oos_start = is_end + timedelta(days=1)
-        oos_end = start_date + timedelta(days=(i + 2) * split_size - 1) if i < n_splits - 1 else wf_end
+        oos_end = (
+            start_date + timedelta(days=(i + 2) * split_size - 1) if i < n_splits - 1 else wf_end
+        )
 
         # Train on in-sample
         engine = BacktestEngine(spec, data_loader, cost_config)
@@ -197,7 +207,9 @@ def run_walk_forward(
     # Degradation
     degradation = 0.0
     if avg_is.get("net_expectancy", 0) != 0:
-        degradation = (avg_oos.get("net_expectancy", 0) - avg_is.get("net_expectancy", 0)) / abs(avg_is.get("net_expectancy", 0))
+        degradation = (avg_oos.get("net_expectancy", 0) - avg_is.get("net_expectancy", 0)) / abs(
+            avg_is.get("net_expectancy", 0)
+        )
 
     # Holdout test (one-time, used exactly once)
     holdout_result = None
@@ -209,10 +221,9 @@ def run_walk_forward(
         holdout_metrics = None
 
     # Pass criteria: OOS expectancy positive and >= 50% of IS
-    passed = (
-        avg_oos.get("net_expectancy", 0) > 0 and
-        avg_oos.get("net_expectancy", 0) >= 0.5 * avg_is.get("net_expectancy", 0)
-    )
+    passed = avg_oos.get("net_expectancy", 0) > 0 and avg_oos.get(
+        "net_expectancy", 0
+    ) >= 0.5 * avg_is.get("net_expectancy", 0)
 
     return WalkForwardResult(
         in_sample_metrics=avg_is,
@@ -243,6 +254,7 @@ def _average_metrics(metrics_list: list[dict]) -> dict[str, float]:
 @dataclass
 class CrossCheckResult:
     """Engine cross-check result."""
+
     engine_a_name: str
     engine_b_name: str
     metric: str
@@ -271,7 +283,9 @@ def cross_check_engines(
     result_b = engine_b(spec, data_loader, start_date, end_date)
 
     val_a = result_a.metrics.get(metric, 0)
-    val_b = result_b.metrics.get(metric, 0) if hasattr(result_b, 'metrics') else result_b.get(metric, 0)
+    val_b = (
+        result_b.metrics.get(metric, 0) if hasattr(result_b, "metrics") else result_b.get(metric, 0)
+    )
 
     if val_a == 0:
         diff_pct = 100.0
@@ -297,6 +311,7 @@ def cross_check_engines(
 @dataclass
 class StressTestResult:
     """Stress test result."""
+
     scenario: str
     base_metrics: dict[str, float]
     stress_metrics: dict[str, float]
@@ -324,15 +339,20 @@ def run_stress_tests(
     base_engine = BacktestEngine(spec, data_loader, cost_config)
     base_result = base_engine.run(start_date, end_date)
 
-    for scenario_name, params in scenarios:
+    for scenario_name, _params in scenarios:
         if scenario_name == "base":
-            results.append(StressTestResult(
-                scenario=scenario_name,
-                base_metrics=base_result.metrics,
-                stress_metrics=base_result.metrics,
-                drawdown_range=(base_result.metrics.get("max_drawdown", 0), base_result.metrics.get("max_drawdown", 0)),
-                passed=True,
-            ))
+            results.append(
+                StressTestResult(
+                    scenario=scenario_name,
+                    base_metrics=base_result.metrics,
+                    stress_metrics=base_result.metrics,
+                    drawdown_range=(
+                        base_result.metrics.get("max_drawdown", 0),
+                        base_result.metrics.get("max_drawdown", 0),
+                    ),
+                    passed=True,
+                )
+            )
             continue
 
         # Run with stress parameters (would modify data_loader or engine)
@@ -352,13 +372,15 @@ def run_stress_tests(
 
         passed = np.max(drawdowns) <= 1.5 * base_result.metrics.get("max_drawdown", 1)
 
-        results.append(StressTestResult(
-            scenario=scenario_name,
-            base_metrics=base_result.metrics,
-            stress_metrics=stress_metrics,
-            drawdown_range=(np.min(drawdowns), np.max(drawdowns)),
-            passed=passed,
-        ))
+        results.append(
+            StressTestResult(
+                scenario=scenario_name,
+                base_metrics=base_result.metrics,
+                stress_metrics=stress_metrics,
+                drawdown_range=(np.min(drawdowns), np.max(drawdowns)),
+                passed=passed,
+            )
+        )
 
     return results
 
@@ -371,6 +393,7 @@ def run_stress_tests(
 @dataclass
 class SensitivityResult:
     """Parameter sensitivity result."""
+
     parameter: str
     base_value: float
     test_values: list[float]
@@ -405,7 +428,9 @@ def run_parameter_sensitivity(
         result = engine.run(start_date, end_date)
         metric_values.append(result.metrics.get(metric, 0))
 
-    degradation = [(base_metric - v) / abs(base_metric) * 100 if base_metric != 0 else 0 for v in metric_values]
+    degradation = [
+        (base_metric - v) / abs(base_metric) * 100 if base_metric != 0 else 0 for v in metric_values
+    ]
 
     # Graceful: max degradation < 50% and monotonic-ish
     graceful = max(degradation) < 50 and all(d >= 0 for d in degradation)
@@ -424,6 +449,7 @@ def _modify_spec_param(spec: StrategySpec, param_name: str, value: float) -> Str
     """Create modified spec with one parameter changed."""
     # Shallow copy and modify
     import copy
+
     new_spec = copy.copy(spec)
     setattr(new_spec, param_name, value)
     return new_spec
@@ -446,16 +472,16 @@ class ValidationReport:
     backtest_result: BacktestResult
 
     # Validation components
-    walk_forward: Optional[WalkForwardResult] = None
-    deflated_sharpe: Optional[tuple[float, float]] = None  # (dsr, pbo)
-    null_test: Optional[NullTestResult] = None
-    cross_check: Optional[CrossCheckResult] = None
-    stress_tests: list = None
-    sensitivity_tests: list = None
+    walk_forward: WalkForwardResult | None = None
+    deflated_sharpe: tuple[float, float] | None = None  # (dsr, pbo)
+    null_test: NullTestResult | None = None
+    cross_check: CrossCheckResult | None = None
+    stress_tests: list[Any] | None = None
+    sensitivity_tests: list[Any] | None = None
 
     # Promotion gate criteria (playbook §6.6 R1)
     gate_r1_passed: bool = False
-    gate_r1_details: dict = None
+    gate_r1_details: dict[Any, Any] | None = None
 
     def __post_init__(self):
         if self.stress_tests is None:
@@ -470,12 +496,16 @@ class ValidationReport:
         criteria = {
             "min_trades": metrics.get("total_trades", 0) >= 100,
             "min_regimes": len(metrics.get("trades_by_regime", {})) >= 3,
-            "min_trades_per_regime": all(v >= 15 for v in metrics.get("trades_by_regime", {}).values()),
+            "min_trades_per_regime": all(
+                v >= 15 for v in metrics.get("trades_by_regime", {}).values()
+            ),
             "positive_expectancy": metrics.get("net_expectancy", 0) > 0,
             "expectancy_at_1_5x_slippage": self._check_slippage_robustness(),
             "profit_factor": metrics.get("profit_factor", 0) >= 1.3,
             "max_drawdown": metrics.get("max_drawdown", 1) <= 0.15,
-            "deflated_sharpe_pbo": (self.deflated_sharpe[1] >= 0.95) if self.deflated_sharpe else False,
+            "deflated_sharpe_pbo": (self.deflated_sharpe[1] >= 0.95)
+            if self.deflated_sharpe
+            else False,
             "null_test": self.null_test.beats_null if self.null_test else False,
             "cross_check": self.cross_check.passed if self.cross_check else False,
         }
@@ -488,7 +518,7 @@ class ValidationReport:
         """Check if expectancy stays positive at 1.5x modeled slippage."""
         # Would need to re-run with 1.5x slippage
         # For now, return True if base expectancy positive
-        return self.backtest_result.metrics.get("net_expectancy", 0) > 0
+        return bool(self.backtest_result.metrics.get("net_expectancy", 0) > 0)  # type: ignore[return-value]
 
 
 def run_full_validation(
@@ -498,7 +528,7 @@ def run_full_validation(
     end_date: date,
     registry_trial_count: int,
     cost_config=None,
-    optopsy_engine: Optional[Callable] = None,
+    optopsy_engine: Callable | None = None,
 ) -> ValidationReport:
     """Run complete validation battery per playbook §6.5."""
     # 1. Base backtest
@@ -519,7 +549,9 @@ def run_full_validation(
     # 5. Cross-check
     cross_check = None
     if optopsy_engine:
-        cross_check = cross_check_engines(spec, data_loader, start_date, end_date, engine, optopsy_engine)
+        cross_check = cross_check_engines(
+            spec, data_loader, start_date, end_date, engine, optopsy_engine
+        )
 
     # 6. Stress tests
     stress = run_stress_tests(spec, data_loader, start_date, end_date, cost_config)
@@ -529,7 +561,9 @@ def run_full_validation(
     for param in ["exit_target_pct", "stop_loss_pct", "time_exit_dte", "risk_per_trade_pct"]:
         if hasattr(spec, param):
             values = [getattr(spec, param) * m for m in [0.5, 0.75, 1.0, 1.25, 1.5]]
-            sens = run_parameter_sensitivity(spec, data_loader, start_date, end_date, param, values, cost_config)
+            sens = run_parameter_sensitivity(
+                spec, data_loader, start_date, end_date, param, values, cost_config
+            )
             sensitivity.append(sens)
 
     report = ValidationReport(

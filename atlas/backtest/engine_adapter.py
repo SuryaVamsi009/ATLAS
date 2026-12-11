@@ -2,35 +2,29 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 from uuid import uuid4
 
 import numpy as np
 
+from atlas.backtest.data_adapter import BacktestDataAdapter
+from atlas.backtest.engine import (
+    DEFAULT_COST_CONFIG,
+    BacktestBar,
+    BacktestResult,
+    ClosedTrade,
+    CostConfig,
+    EraRule,
+    Position,
+    calculate_slippage,
+    calculate_trade_costs,
+    get_era_rule,
+)
 from atlas.quant.strategy_spec import (
     LegSpec,
-    OptionType,
-    OrderType,
-    ProductType,
-    StrategyFamily,
     StrategySpec,
 )
-from atlas.backtest.engine import (
-    EraRule,
-    get_era_rule,
-    CostConfig,
-    DEFAULT_COST_CONFIG,
-    calculate_trade_costs,
-    calculate_slippage,
-    BacktestBar,
-    Position,
-    ClosedTrade,
-    BacktestResult,
-    ERA_RULES,
-)
-from atlas.backtest.data_adapter import BacktestDataAdapter
 
 
 class AdaptiveBacktestEngine:
@@ -56,8 +50,8 @@ class AdaptiveBacktestEngine:
         self.open_positions: list[Position] = []
         self.closed_trades: list[ClosedTrade] = []
         self.equity_curve: list[tuple[date, float]] = []
-        self.current_date: Optional[date] = None
-        self.era_rule: Optional[EraRule] = None
+        self.current_date: date | None = None
+        self.era_rule: EraRule | None = None
 
     def run(
         self,
@@ -127,7 +121,7 @@ class AdaptiveBacktestEngine:
         pos: Position,
         trade_date: date,
         underlying_symbol: str,
-    ) -> Optional[tuple[str, datetime, dict]]:
+    ) -> tuple[str, datetime, dict] | None:
         """Check if position should exit. Returns (reason, time, prices) or None."""
         # Load option chain data for this date
         # Use the first leg's expiry for the chain
@@ -196,7 +190,9 @@ class AdaptiveBacktestEngine:
 
         return None
 
-    def _process_entries(self, trade_date: date, underlying_symbol: str, underlying_bars: list) -> None:
+    def _process_entries(
+        self, trade_date: date, underlying_symbol: str, underlying_bars: list
+    ) -> None:
         """Evaluate setups and enter new positions."""
         # Check max concurrent trades
         if len(self.open_positions) >= self.spec.max_concurrent_trades:
@@ -236,7 +232,9 @@ class AdaptiveBacktestEngine:
         position = Position(
             spec=self.spec,
             entry_date=trade_date,
-            entry_time=entry_prices.get("entry_time", datetime.combine(trade_date, datetime.min.time())),
+            entry_time=entry_prices.get(
+                "entry_time", datetime.combine(trade_date, datetime.min.time())
+            ),
             legs=[
                 {
                     "strike": leg.strike,
@@ -292,22 +290,30 @@ class AdaptiveBacktestEngine:
                 strike = strikes[0]
             else:
                 # Use ATM or specified strike
-                strike = leg_spec.strike if leg_spec.strike > 0 else self.data_adapter.get_atm_strike(underlying_symbol, trade_date)
+                strike = (
+                    leg_spec.strike
+                    if leg_spec.strike > 0
+                    else self.data_adapter.get_atm_strike(underlying_symbol, trade_date)
+                )
 
             # Create selected leg
-            selected_legs.append(LegSpec(
-                option_type=leg_spec.option_type,
-                strike=strike,
-                expiry=leg_spec.expiry,
-                action=leg_spec.action,
-                quantity=leg_spec.quantity,
-                target_delta=leg_spec.target_delta,
-                selection_rule=leg_spec.selection_rule,
-            ))
+            selected_legs.append(
+                LegSpec(
+                    option_type=leg_spec.option_type,
+                    strike=strike,
+                    expiry=leg_spec.expiry,
+                    action=leg_spec.action,
+                    quantity=leg_spec.quantity,
+                    target_delta=leg_spec.target_delta,
+                    selection_rule=leg_spec.selection_rule,
+                )
+            )
 
         return selected_legs
 
-    def _get_entry_prices(self, legs: list[LegSpec], trade_date: date, underlying_symbol: str) -> dict:
+    def _get_entry_prices(
+        self, legs: list[LegSpec], trade_date: date, underlying_symbol: str
+    ) -> dict:
         """Get entry prices for legs at next session open."""
         # Use first leg's expiry for chain
         if not legs:
@@ -329,7 +335,9 @@ class AdaptiveBacktestEngine:
 
         return prices
 
-    def _check_liquidity(self, legs: list[LegSpec], trade_date: date, underlying_symbol: str) -> bool:
+    def _check_liquidity(
+        self, legs: list[LegSpec], trade_date: date, underlying_symbol: str
+    ) -> bool:
         """Check OI, volume, spread filters."""
         if not legs:
             return False
@@ -382,7 +390,7 @@ class AdaptiveBacktestEngine:
 
         if is_debit:
             # Debit spread: max profit = width - debit
-            strikes = sorted(set(leg.strike for leg in legs))
+            strikes = sorted({leg.strike for leg in legs})
             if len(strikes) >= 2:
                 width = strikes[-1] - strikes[0]
                 max_profit = width * lot_size - net_debit
@@ -392,7 +400,7 @@ class AdaptiveBacktestEngine:
                 max_loss = net_debit
         else:
             # Credit spread: max profit = credit, max loss = width - credit
-            strikes = sorted(set(leg.strike for leg in legs))
+            strikes = sorted({leg.strike for leg in legs})
             if len(strikes) >= 2:
                 width = strikes[-1] - strikes[0]
                 max_profit = abs(net_debit)
@@ -527,7 +535,7 @@ class AdaptiveBacktestEngine:
             spec=self.spec,
             data_start=start,
             data_end=end,
-            era_rules_used=list(set(get_era_rule(d).name for d in [start, end])),
+            era_rules_used=list({get_era_rule(d).name for d in [start, end]}),
             config_hash="",
             trades=self.closed_trades,
             equity_curve=self.equity_curve,
@@ -582,11 +590,11 @@ class AdaptiveBacktestEngine:
         returns = [t.net_pnl / self.initial_capital for t in self.closed_trades]
         if np.std(returns) == 0:
             return 0.0
-        return np.mean(returns) / np.std(returns) * np.sqrt(252)
+        return float(np.mean(returns) / np.std(returns) * np.sqrt(252))  # type: ignore[return-value]
 
     def _trades_by_regime(self) -> dict[str, int]:
         """Count trades by regime tag."""
-        counts = {}
+        counts: dict[str, int] = {}
         for t in self.closed_trades:
             counts[t.regime_tag] = counts.get(t.regime_tag, 0) + 1
         return counts
@@ -607,8 +615,8 @@ def run_adaptive_backtest(
 
 if __name__ == "__main__":
     # Quick test
-    from atlas.quant.strategy_spec import create_example_bull_call_spread
     from atlas.backtest.data_adapter import create_backtest_adapter
+    from atlas.quant.strategy_spec import create_example_bull_call_spread
 
     spec = create_example_bull_call_spread()
     adapter = create_backtest_adapter(use_mock=True)

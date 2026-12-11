@@ -1,0 +1,227 @@
+"""Tests for atlas.backtest engine determinism and cost model.
+
+Uses the mock data adapter only (no live data, no daily_market_scan).
+No source changes to the engine.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from atlas.backtest.data_adapter import create_backtest_adapter, make_data_loader
+from atlas.backtest.engine import (
+    DEFAULT_COST_CONFIG,
+    BacktestEngine,
+    CostConfig,
+    calculate_slippage,
+    calculate_trade_costs,
+    get_era_rule,
+)
+from atlas.quant.strategy_spec import (
+    LegSpec,
+    OptionType,
+    OrderType,
+    StrategyFamily,
+    StrategySpec,
+)
+
+
+def make_spec(name: str = "det_bull_spread", expiry: date = date(2026, 1, 13)) -> StrategySpec:
+    return StrategySpec(
+        name=name,
+        version=1,
+        family=StrategyFamily.DEBIT_SPREAD,
+        setup="deterministic test setup",
+        legs=[
+            LegSpec(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=expiry,
+                action="BUY",
+                quantity=1,
+                target_delta=0.40,
+                selection_rule="delta",
+            ),
+            LegSpec(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=expiry,
+                action="SELL",
+                quantity=1,
+                target_delta=0.20,
+                selection_rule="delta",
+            ),
+        ],
+        exit_target_pct=0.60,
+        stop_loss_pct=0.50,
+        stop_type=OrderType.SL,
+        time_exit_dte=2,
+        time_exit_max_days=5,
+        risk_per_trade_pct=0.01,
+        max_concurrent_trades=3,
+        regime_tags=["era_2026_jan_onward"],
+        created_by="test",
+    )
+
+
+def make_engine(spec: StrategySpec, seed: int = 42) -> BacktestEngine:
+    """Build a BacktestEngine wired to the mock data adapter."""
+    adapter = create_backtest_adapter(use_mock=True)
+    loader = make_data_loader(adapter)
+    return BacktestEngine(
+        spec,
+        loader,
+        cost_config=DEFAULT_COST_CONFIG,
+        initial_capital=1_000_000,
+        random_seed=seed,
+    )
+
+
+class TestBacktestCostModelDeterminism:
+    def test_calculate_trade_costs_is_deterministic(self):
+        c1 = calculate_trade_costs("BUY", 1, 100.0, 65)
+        c2 = calculate_trade_costs("BUY", 1, 100.0, 65)
+        assert c1 == c2
+
+    def test_calculate_trade_costs_keys_and_values(self):
+        c = calculate_trade_costs("BUY", 1, 100.0, 65)
+        expected_keys = {
+            "brokerage",
+            "stt",
+            "exchange",
+            "sebi",
+            "stamp_duty",
+            "gst",
+            "total",
+            "notional",
+        }
+        assert set(c) == expected_keys
+        assert c["notional"] == 100.0 * 65 * 1
+        assert c["total"] > 0
+        # BUY side: stamp duty applies, STT does not
+        assert c["stamp_duty"] > 0
+        assert c["stt"] == 0.0
+
+    def test_calculate_trade_costs_sell_side_differs(self):
+        buy = calculate_trade_costs("BUY", 1, 100.0, 65)
+        sell = calculate_trade_costs("SELL", 1, 100.0, 65)
+        assert sell["stt"] > 0
+        assert buy["stt"] == 0.0
+        assert sell["stamp_duty"] == 0.0
+        assert buy["stamp_duty"] > 0
+
+    def test_calculate_slippage_is_deterministic(self):
+        s1 = calculate_slippage(100.0, 65, 1, 10.0, "BUY")
+        s2 = calculate_slippage(100.0, 65, 1, 10.0, "BUY")
+        assert s1 == s2
+        assert s1 == 100.0 * 65 * (10.0 / 10000.0)
+
+    def test_cost_config_defaults_are_stable(self):
+        cfg = DEFAULT_COST_CONFIG
+        assert isinstance(cfg, CostConfig)
+        assert cfg.brokerage_per_lot == 20.0
+        assert cfg.slippage_bps_per_side == 10.0
+
+
+class TestBacktestEngineDeterminism:
+    def test_same_input_produces_same_output(self):
+        spec = make_spec()
+        start, end = date(2026, 1, 1), date(2026, 1, 31)
+
+        r1 = make_engine(spec, seed=42).run(start, end)
+        r2 = make_engine(spec, seed=42).run(start, end)
+
+        # run_id (uuid4) and timestamp (datetime.now) are intentionally
+        # non-deterministic; exclude them from comparison.
+        assert r1.data_start == r2.data_start == start
+        assert r1.data_end == r2.data_end == end
+        assert r1.era_rules_used == r2.era_rules_used
+        assert r1.config_hash == r2.config_hash
+        assert r1.metrics == r2.metrics
+        assert r1.trades == r2.trades
+        assert r1.equity_curve == r2.equity_curve
+        assert r1.spec.name == r2.spec.name == spec.name
+
+    def test_same_seed_is_repeatable_across_instances(self):
+        spec = make_spec()
+        start, end = date(2026, 1, 1), date(2026, 2, 28)
+
+        ra = make_engine(spec, seed=7).run(start, end)
+        rb = make_engine(spec, seed=7).run(start, end)
+        assert ra.equity_curve == rb.equity_curve
+        assert ra.metrics == rb.metrics
+        assert len(ra.trades) == len(rb.trades)
+
+    def test_engine_uses_mock_adapter_no_live_data(self):
+        spec = make_spec()
+        result = make_engine(spec, seed=42).run(date(2026, 1, 1), date(2026, 1, 5))
+        # Mock adapter produces underlying bars; engine runs without live feeds.
+        assert result is not None
+        assert result.data_start == date(2026, 1, 1)
+        assert result.data_end == date(2026, 1, 5)
+
+
+class TestBacktestEraBoundary:
+    def test_era_rule_by_date(self):
+        pre = get_era_rule(date(2024, 10, 1))
+        assert pre.name == "pre_2024_nov"
+        assert pre.lot_size == 75
+        assert pre.weekly_expiry_weekday == 3  # Thursday
+
+        new = get_era_rule(date(2026, 1, 15))
+        assert new.name == "2026_jan_onward"
+        assert new.lot_size == 65  # lot cut from 75 to 65
+        assert new.weekly_expiry_weekday == 1  # Tuesday
+
+    def test_era_boundary_no_cross_era_leakage(self):
+        """Lot size switches exactly at the era boundary
+        (2025_sep_to_2025_dec ends 2025-12-30; 2026_jan_onward starts
+        2026-01-01); no date carries the wrong era's lot size."""
+        for d in [date(2025, 12, 29), date(2025, 12, 30)]:
+            rule = get_era_rule(d)
+            assert rule.name == "2025_sep_to_2025_dec"
+            assert rule.lot_size == 75
+        for d in [date(2026, 1, 1), date(2026, 1, 2), date(2026, 1, 15)]:
+            rule = get_era_rule(d)
+            assert rule.name == "2026_jan_onward"
+            assert rule.lot_size == 65
+        # The lot size never bleeds across the boundary.
+        assert get_era_rule(date(2025, 12, 30)).lot_size == 75
+        assert get_era_rule(date(2026, 1, 1)).lot_size == 65
+
+    def test_backtest_era_rules_used_spans_boundary(self):
+        spec = make_spec()
+        start, end = date(2025, 12, 29), date(2026, 1, 5)
+        result = make_engine(spec, seed=42).run(start, end)
+        assert "2025_sep_to_2025_dec" in result.era_rules_used
+        assert "2026_jan_onward" in result.era_rules_used
+
+    def test_regime_tag_reflects_entry_era(self):
+        """Each trade's regime_tag is tagged with the era of its entry date
+        (no cross-era leakage into regime tags)."""
+        spec = make_spec()
+        result = make_engine(spec, seed=42).run(date(2025, 12, 29), date(2026, 1, 5))
+        for trade in result.trades:
+            era_name = get_era_rule(trade.entry_date).name
+            assert trade.regime_tag == f"era_{era_name}"
+
+
+class TestBacktestMockAdapterFeatures:
+    def test_mock_underlying_bars_are_weekday_only(self):
+        adapter = create_backtest_adapter(use_mock=True)
+        bars = adapter.load_underlying_bars("NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 10))
+        assert len(bars) > 0
+        for bar in bars:
+            assert bar.timestamp.weekday() < 5  # Mon-Fri only
+            assert bar.symbol == "NIFTY"
+            assert bar.high >= bar.low
+
+    def test_mock_option_chain_has_atm_contract(self):
+        adapter = create_backtest_adapter(use_mock=True)
+        chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
+        assert len(chain) > 0
+        assert "24000_CE" in chain
+        c = chain["24000_CE"]
+        assert c["bid"] > 0
+        assert c["ask"] > c["bid"]
+        assert c["option_type"] == "CE"

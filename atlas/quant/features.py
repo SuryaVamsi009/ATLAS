@@ -504,6 +504,74 @@ def stochastic(
     return k_values, d_values
 
 
+def _assert_no_lookahead(bars: list[list[float]], i: int, feature_name: str) -> None:
+    """Assert that feature values at bar index ``i`` depend only on bars ``0..i``.
+
+    Verifies that computing each indicator on ``bars[:i + 1]`` yields the same
+    value at bar ``i`` as computing it on the full ``bars`` array. If a future
+    bar (beyond ``i``) influenced a result, the two would differ and a
+    ``ValueError`` is raised.
+
+    This guard is assertion-only: it never modifies any feature computation
+    and never changes the values returned by the indicator functions.
+
+    Args:
+        bars: Full OHLCV bar list (most recent last).
+        i: Index of the current bar (must satisfy ``0 <= i < len(bars)``).
+        feature_name: Name of the feature/caller, used in error messages.
+
+    Raises:
+        ValueError: If ``bars`` is empty, ``i`` is out of range, or lookahead
+            is detected for any indicator.
+    """
+    if not bars:
+        raise ValueError(f"{feature_name}: bars must not be empty")
+    if i < 0 or i >= len(bars):
+        raise ValueError(f"{feature_name}: bar index {i} out of range (0 <= i < {len(bars)})")
+    # With the full array there are no bars beyond the last index, so nothing
+    # can leak forward and the check is trivially satisfied.
+    if i == len(bars) - 1:
+        return
+
+    slice_bars = bars[: i + 1]
+
+    def _as_arrays(result):
+        return list(result) if isinstance(result, tuple) else [result]
+
+    def _equal(a, b) -> bool:
+        try:
+            return bool(np.isclose(float(a), float(b), equal_nan=True))
+        except (TypeError, ValueError):
+            return bool(a == b)
+
+    # Single-array indicators: each only reads bars up to index i when
+    # producing its value at i, so slice_bars[-1] must equal full_bars[i].
+    checks = [
+        ("rsi", rsi(slice_bars, 14)[-1], rsi(bars, 14)[i]),
+        ("ema_20", ema(slice_bars, 20)[-1], ema(bars, 20)[i]),
+        ("ema_50", ema(slice_bars, 50)[-1], ema(bars, 50)[i]),
+        ("atr", atr(slice_bars, 14)[-1], atr(bars, 14)[i]),
+        ("vwap", session_vwap(slice_bars)[-1], session_vwap(bars)[i]),
+    ]
+    # Multi-array indicators.
+    for name, s_res, f_res in (
+        ("macd", macd(slice_bars), macd(bars)),
+        ("bollinger_bands", bollinger_bands(slice_bars), bollinger_bands(bars)),
+        ("stochastic", stochastic(slice_bars), stochastic(bars)),
+    ):
+        for arr_idx, (s_arr, f_arr) in enumerate(
+            zip(_as_arrays(s_res), _as_arrays(f_res), strict=False)
+        ):
+            checks.append((f"{name}[{arr_idx}]", s_arr[-1], f_arr[i]))
+
+    for name, s_val, f_val in checks:
+        if not _equal(s_val, f_val):
+            raise ValueError(
+                f"{feature_name}: lookahead detected for {name} at bar {i} "
+                f"(slice={s_val!r}, full={f_val!r})"
+            )
+
+
 # ---------------------------------------------------------------------------
 # Compute all features at once (for StateSnapshot)
 # ---------------------------------------------------------------------------
@@ -515,6 +583,12 @@ def compute_all_features(bars: list[list[float]]) -> dict:
     Returns a dict with all indicator arrays, aligned to bar indices.
     Used by StateSnapshot to enrich market data.
 
+    NOTE: Callers must pass strictly past-and-present bars only, i.e.
+    ``bars[:current_index + 1]`` for the bar being evaluated. Never pass bars
+    that include future data, otherwise indicator values would leak forward
+    information. The lookahead guard (``_assert_no_lookahead``) verifies this
+    invariant.
+
     Args:
         bars: OHLCV bars
 
@@ -524,7 +598,9 @@ def compute_all_features(bars: list[list[float]]) -> dict:
         opening_range_high, opening_range_low, gap_pct, gap_type
     """
     if not bars:
-        return {}
+        raise ValueError("compute_all_features: bars must not be empty")
+
+    _assert_no_lookahead(bars, len(bars) - 1, "compute_all_features")
 
     features: dict[str, Any] = {}
 
