@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from atlas.backtest.data_adapter import create_backtest_adapter
-from atlas.backtest.engine import leg_key
+from atlas.backtest.engine import Position, leg_key
 from atlas.backtest.engine_adapter import AdaptiveBacktestEngine
 from atlas.quant.strategy_spec import (
     LegSpec,
@@ -353,6 +353,95 @@ class TestEngineAdapterCreditSpreadStop:
         assert stop_price != 0, f"stop_price should be non-zero, got {stop_price}"
 
         assert max_loss > 0, "max_loss should be > 0 for valid sizing"
+
+    def test_adapter_chain_drives_check_exit_and_close_with_nonzero_prices(self):
+        """Build a chain through the adapter and drive a two-leg position through
+        _check_exit and _close_position, asserting non-zero exit prices.
+
+        Reproduces issue #96: before the canonical ``leg_key`` unification the
+        adapter keyed chains ``"24100_CE"`` (int strike, no expiry) while the
+        engine looked up ``"24100.0_CE_2026-01-13"`` (float strike, with
+        expiry), so every lookup missed, ``current_prices`` stayed empty and
+        every leg was valued at zero. With the fix, the adapter's chain keys
+        match the engine's lookups and non-zero exit prices are found.
+        """
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_debit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+
+        underlying = "NIFTY"
+        expiry = date(2026, 1, 13)
+        trade_date = date(2026, 1, 5)
+
+        # Build the chain THROUGH the adapter (mock path).
+        chain = adapter.load_option_chain(underlying, expiry, trade_date)
+        assert chain, "adapter should produce a non-empty chain"
+
+        # Canonical keys (int strike + option_type + expiry) must be present.
+        key1 = leg_key(24100.0, "CE", expiry)
+        key2 = leg_key(24200.0, "CE", expiry)
+        assert key1 in chain, f"canonical key {key1} missing from adapter chain"
+        assert key2 in chain, f"canonical key {key2} missing from adapter chain"
+
+        # Mid prices from the adapter chain.
+        mid1 = (chain[key1]["bid"] + chain[key1]["ask"]) / 2
+        mid2 = (chain[key2]["bid"] + chain[key2]["ask"]) / 2
+        assert mid1 > 0 and mid2 > 0
+
+        # Build a two-leg position priced from the adapter's chain.
+        position_legs = [
+            {
+                "strike": 24100.0,
+                "option_type": "CE",
+                "action": "BUY",
+                "entry_price": mid1,
+                "quantity": 1,
+                "expiry": expiry,
+                "filled": True,
+            },
+            {
+                "strike": 24200.0,
+                "option_type": "CE",
+                "action": "SELL",
+                "entry_price": mid2,
+                "quantity": 1,
+                "expiry": expiry,
+                "filled": True,
+            },
+        ]
+        net_debit = mid1 - mid2  # long lower strike, short higher strike => debit
+        position = Position(
+            spec=spec,
+            entry_date=trade_date,
+            entry_time=datetime.combine(trade_date, datetime.min.time()),
+            legs=position_legs,
+            net_debit=net_debit,
+            max_profit=abs(net_debit),
+            max_loss=abs(net_debit),
+            stop_price=0.0,
+            target_price=0.0,
+            time_exit_date=trade_date,  # force time exit to trigger immediately
+            regime_tag="era_2026_jan_onward",
+            leg_fill_status="both",
+        )
+
+        # Drive through _check_exit: chain lookup via the adapter must find
+        # both legs and return non-zero exit prices.
+        result = engine._check_exit(position, trade_date, underlying)
+        assert result is not None, "_check_exit should return an exit"
+        exit_reason, exit_time, exit_prices = result
+        assert exit_prices, "exit_prices must be non-empty"
+        assert key1 in exit_prices and key2 in exit_prices
+        assert exit_prices[key1] > 0, f"exit price for {key1} must be non-zero"
+        assert exit_prices[key2] > 0, f"exit price for {key2} must be non-zero"
+
+        # Drive through _close_position: both legs priced at non-zero prices.
+        closed = engine._close_position(position, exit_reason, exit_time, exit_prices)
+        assert len(closed.legs) == 2
+        assert closed.legs[0]["filled"] is True
+        assert closed.legs[1]["filled"] is True
+        # Each leg was valued at its non-zero exit price.
+        assert closed.gross_pnl != 0.0 or closed.net_pnl != 0.0
 
 
 if __name__ == "__main__":

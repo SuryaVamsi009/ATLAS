@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from atlas.backtest.data_adapter import create_backtest_adapter, make_data_loader
+from atlas.backtest.data_adapter import (
+    BacktestDataAdapter,
+    create_backtest_adapter,
+    make_data_loader,
+)
 from atlas.backtest.engine import (
     DEFAULT_COST_CONFIG,
     BacktestEngine,
@@ -228,6 +232,30 @@ class TestBacktestMockAdapterFeatures:
         assert c["bid"] > 0
         assert c["ask"] > c["bid"]
         assert c["option_type"] == "CE"
+
+    def test_load_option_chain_falls_back_when_storage_missing_read_option_chain(self, tmp_path):
+        """StorageManager.read_option_chain does not exist yet (issue #72).
+
+        load_option_chain must not crash with AttributeError; it should fall
+        back to the mock chain and still return canonical keys.
+        """
+        from atlas.quant.storage import StorageManager
+
+        class _DummyCollector:
+            pass
+
+        adapter = BacktestDataAdapter(
+            storage=StorageManager(base_dir=str(tmp_path / "storage")),
+            option_chain_collector=_DummyCollector(),
+            use_mock=False,
+        )
+        chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
+        assert len(chain) > 0
+        # Canonical key format (with expiry) is returned even via the fallback
+        assert "24000_CE_2026-01-13" in chain
+        c = chain["24000_CE_2026-01-13"]
+        assert c["bid"] > 0
+        assert c["ask"] > c["bid"]
 
 
 class TestCanonicalKeyIntegration:

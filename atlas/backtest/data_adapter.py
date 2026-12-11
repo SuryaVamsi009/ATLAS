@@ -104,12 +104,16 @@ class BacktestDataAdapter:
         if self.use_mock or self.option_chain_collector is None:
             chain = self._mock_option_chain(underlying, expiry, trade_date)
         else:
-            # Try to load from storage first
-            chain = self.storage.read_option_chain(underlying, trade_date, expiry)  # type: ignore[attr-defined]
+            # Try to load from storage first. StorageManager does not expose
+            # read_option_chain yet (see issue #72); guard against it so
+            # backtesting keeps working instead of crashing with AttributeError.
+            chain = {}
+            if hasattr(self.storage, "read_option_chain"):
+                chain = self.storage.read_option_chain(underlying, trade_date, expiry) or {}
             if not chain:
                 # Collect live (for paper trading) - collect_once returns count, not chain
                 # Fall back to mock for backtesting
-                chain = self._mock_option_chain(underlying, expiry, trade_date)  # type: ignore[attr-defined]
+                chain = self._mock_option_chain(underlying, expiry, trade_date)
 
         self._chain_cache[cache_key] = chain
         return chain
