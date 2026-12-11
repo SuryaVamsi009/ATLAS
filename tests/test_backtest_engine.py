@@ -301,9 +301,7 @@ class TestBacktestRegimeForwardOnly:
         trade_date = date(2026, 1, 5)
 
         # Find index of trade_date in full bars
-        trade_idx = next(
-            i for i, b in enumerate(bars_full) if b.timestamp.date() == trade_date
-        )
+        trade_idx = next(i for i, b in enumerate(bars_full) if b.timestamp.date() == trade_date)
         bars_up_to_trade = bars_full[: trade_idx + 1]
 
         # Compute regime tag with bars up to trade date only
@@ -314,8 +312,7 @@ class TestBacktestRegimeForwardOnly:
 
         # They must be identical — no future data leakage
         assert tag_up_to == tag_full, (
-            f"Regime tag leaked future data: "
-            f"up_to_trade={tag_up_to}, full={tag_full}"
+            f"Regime tag leaked future data: up_to_trade={tag_up_to}, full={tag_full}"
         )
 
     def test_process_entries_clamps_to_last_bar_on_or_before_trade_date(self):
@@ -340,9 +337,7 @@ class TestBacktestRegimeForwardOnly:
 
         # The regime tag should match what _get_regime_tag computes
         # with bars up to trade_date only
-        trade_idx = next(
-            i for i, b in enumerate(bars) if b.timestamp.date() == trade_date
-        )
+        trade_idx = next(i for i, b in enumerate(bars) if b.timestamp.date() == trade_date)
         bars_up_to = bars[: trade_idx + 1]
         expected_tag = engine._get_regime_tag(trade_date, bars_up_to)
 
