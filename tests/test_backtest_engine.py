@@ -225,3 +225,125 @@ class TestBacktestMockAdapterFeatures:
         assert c["bid"] > 0
         assert c["ask"] > c["bid"]
         assert c["option_type"] == "CE"
+
+
+class TestBacktestRegimeForwardOnly:
+    """Tests for the forward-only regime tagging guarantee (issue #97)."""
+
+    def _make_test_engine(self, spec: StrategySpec, trade_date: date) -> BacktestEngine:
+        """Create an engine with mocks to reach the regime logic."""
+        engine = make_engine(spec, seed=42)
+        # Set era_rule (normally set in run())
+        engine.era_rule = get_era_rule(trade_date)
+        # Mock entry prices so the flow continues past the early return
+        engine._get_entry_prices = lambda legs, trade_date: {
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
+        }
+        engine._check_liquidity = lambda legs, trade_date: True
+        return engine
+
+    def test_process_entries_skips_when_trade_date_missing(self):
+        """_process_entries should skip entry when trade date not in bars,
+        recording a 'no_bar_for_trade_date' skip reason.
+
+        We mock _get_entry_prices to return valid prices so the flow reaches
+        the regime logic (the real stub returns {}, causing early return).
+        """
+        spec = make_spec()
+        trade_date = date(2026, 1, 12)  # Monday, not in bars (bars go to Jan 10)
+        engine = self._make_test_engine(spec, trade_date)
+
+        # Load bars for Jan 1-10, 2026 (Mon-Fri)
+        adapter = create_backtest_adapter(use_mock=True)
+        loader = make_data_loader(adapter)
+        bars = loader("NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 10))
+
+        engine._process_entries(trade_date, "NIFTY", bars)
+
+        # Should have recorded a skip, not entered a position
+        assert len(engine.open_positions) == 0
+        assert len(engine.skipped_entries) == 1
+        skip = engine.skipped_entries[0]
+        assert skip["reason"] == "no_bar_for_trade_date"
+        assert skip["date"] == trade_date
+        assert skip["symbol"] == "NIFTY"
+
+    def test_process_entries_skips_when_bars_empty(self):
+        """_process_entries should skip entry when bars list is empty."""
+        spec = make_spec()
+        trade_date = date(2026, 1, 5)
+        engine = self._make_test_engine(spec, trade_date)
+
+        bars: list = []
+        engine._process_entries(trade_date, "NIFTY", bars)
+
+        assert len(engine.open_positions) == 0
+        assert len(engine.skipped_entries) == 1
+        assert engine.skipped_entries[0]["reason"] == "no_bar_for_trade_date"
+
+    def test_regime_tag_no_future_data_leakage(self):
+        """Regime tag must be identical whether computed from bars up to
+        trade_date or from bars that include later dates.
+
+        This is the core regression test for issue #97: a later bar in the
+        loaded series must not change the regime tag for an earlier trade.
+        """
+        spec = make_spec()
+        engine = make_engine(spec, seed=42)
+
+        adapter = create_backtest_adapter(use_mock=True)
+        loader = make_data_loader(adapter)
+
+        # Load bars for Jan 1-15, 2026 (includes days after trade_date)
+        bars_full = loader("NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 15))
+
+        # Trade on Jan 5 (a Monday)
+        trade_date = date(2026, 1, 5)
+
+        # Find index of trade_date in full bars
+        trade_idx = next(
+            i for i, b in enumerate(bars_full) if b.timestamp.date() == trade_date
+        )
+        bars_up_to_trade = bars_full[: trade_idx + 1]
+
+        # Compute regime tag with bars up to trade date only
+        tag_up_to = engine._get_regime_tag(trade_date, bars_up_to_trade)
+
+        # Compute regime tag with full bars (includes future bars)
+        tag_full = engine._get_regime_tag(trade_date, bars_full)
+
+        # They must be identical — no future data leakage
+        assert tag_up_to == tag_full, (
+            f"Regime tag leaked future data: "
+            f"up_to_trade={tag_up_to}, full={tag_full}"
+        )
+
+    def test_process_entries_clamps_to_last_bar_on_or_before_trade_date(self):
+        """When trade date exists in bars, regime_bars must include only
+        bars up to and including that date (not future bars)."""
+        spec = make_spec()
+        trade_date = date(2026, 1, 8)  # Thursday
+        engine = self._make_test_engine(spec, trade_date)
+
+        adapter = create_backtest_adapter(use_mock=True)
+        loader = make_data_loader(adapter)
+
+        # Load bars for Jan 1-15
+        bars = loader("NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 15))
+
+        # Call _process_entries directly
+        engine._process_entries(trade_date, "NIFTY", bars)
+
+        # Should have entered a position (trade_date is in bars)
+        assert len(engine.open_positions) == 1
+        pos = engine.open_positions[0]
+
+        # The regime tag should match what _get_regime_tag computes
+        # with bars up to trade_date only
+        trade_idx = next(
+            i for i, b in enumerate(bars) if b.timestamp.date() == trade_date
+        )
+        bars_up_to = bars[: trade_idx + 1]
+        expected_tag = engine._get_regime_tag(trade_date, bars_up_to)
+
+        assert pos.regime_tag == expected_tag

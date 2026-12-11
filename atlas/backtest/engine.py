@@ -683,11 +683,21 @@ class BacktestEngine:
             )
             return
 
-        # Regime from past-and-present bars only (forward-only guarantee)
+        # Regime from past-and-present bars only (forward-only guarantee).
+        # Find the bar for the exact trade_date. If not present, skip the entry
+        # to avoid any forward-looking regime contamination (issue #97).
         current_index = next(
             (i for i, b in enumerate(underlying_bars) if b.timestamp.date() == trade_date),
-            len(underlying_bars) - 1,
+            -1,
         )
+        if current_index < 0:
+            self._record_skip(
+                trade_date,
+                underlying_symbol,
+                "no_bar_for_trade_date",
+                f"no underlying bar for trade date {trade_date}",
+            )
+            return
         regime_bars = underlying_bars[: current_index + 1]
 
         # Create position legs. Unfilled legs (leg1_only -> leg2) are recorded
