@@ -80,7 +80,9 @@ class BacktestDataAdapter:
         """
         Load option chain for a specific expiry and date.
 
-        Returns dict keyed by '{strike}_{CE/PE}' with:
+        Returns dict keyed by canonical ``leg_key``, i.e.
+        '{strike_int}_{CE/PE}_{expiry_iso}' (e.g. ``"24100_CE_2026-01-13"``),
+        matching the engine's option-chain lookups:
         {
             'strike': float,
             'option_type': 'CE'/'PE',
