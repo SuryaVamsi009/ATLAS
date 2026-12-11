@@ -402,7 +402,7 @@ if __name__ == "__main__":
     # Test option chain
     chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
     print(f"\nOption chain: {len(chain)} contracts")
-    atm_key = "24000_CE"
+    atm_key = leg_key(24000, "CE", date(2026, 1, 13))
     if atm_key in chain:
         c = chain[atm_key]
         print(f"  ATM CE: bid={c['bid']} ask={c['ask']} iv={c['iv']} delta={c['delta']}")
