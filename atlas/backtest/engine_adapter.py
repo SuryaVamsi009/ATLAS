@@ -413,7 +413,7 @@ class AdaptiveBacktestEngine:
         if is_debit:
             stop_price = net_debit * (1 - self.spec.stop_loss_pct)
         else:
-            stop_price = net_debit * (1 + self.spec.stop_loss_pct)
+            stop_price = abs(net_debit) * (1 + self.spec.stop_loss_pct)
 
         # Target
         if is_debit:
