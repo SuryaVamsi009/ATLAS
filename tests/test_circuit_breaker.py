@@ -231,7 +231,7 @@ class TestCircuitBreaker:
         engine.halt_date = date(2026, 1, 3)
         engine.halt_reason = "circuit_breaker_max_dd_pct breached"
         engine._get_entry_prices = lambda legs, d: {
-            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
+            leg_key(leg.strike, leg.option_type.value, leg.expiry): 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
@@ -255,7 +255,7 @@ class TestCircuitBreaker:
         # Drain capital each day via a large entry cost so drawdown breaches.
         engine = make_engine(circuit_breaker_max_dd_pct=0.10)  # 10% DD
         engine._get_entry_prices = lambda legs, d: {
-            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
+            leg_key(leg.strike, leg.option_type.value, leg.expiry): 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 200_000.0  # drains capital
