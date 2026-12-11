@@ -29,6 +29,7 @@ from atlas.backtest.engine import (
     calculate_slippage,
     calculate_trade_costs,
     get_era_rule,
+    leg_key,
 )
 from atlas.quant.strategy_spec import (
     LegSpec,
@@ -151,8 +152,8 @@ def make_position(leg_fill_status: str = "both", lots: int = 1) -> Position:
 
 
 def leg_market_key(strike: float, option_type: str, expiry: date = EXPIRY) -> str:
-    """Engine keys legs as ``strike_optionType_expiry`` (e.g. 24100.0_CE_2026-01-13)."""
-    return f"{strike}_{option_type}_{expiry}"
+    """Engine keys legs using canonical leg_key format (e.g. 24100_CE_2026-01-13)."""
+    return leg_key(strike, option_type, expiry)
 
 
 def engine_with_era(engine: BacktestEngine) -> BacktestEngine:
@@ -217,7 +218,7 @@ class TestFlagsPreserveExistingBehavior:
 class TestLeggedFillEntry:
     def _monkeypatch_entry_prices(self, engine: BacktestEngine) -> None:
         engine._get_entry_prices = lambda legs, td: {
-            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
+            leg_key(leg.strike, leg.option_type.value, leg.expiry): 100.0 for leg in legs
         }
 
     def test_simulate_legged_fills_true_sets_valid_leg_fill_status(self):

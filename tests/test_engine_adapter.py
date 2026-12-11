@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from atlas.backtest.data_adapter import create_backtest_adapter
+from atlas.backtest.engine import leg_key
 from atlas.backtest.engine_adapter import AdaptiveBacktestEngine
 from atlas.quant.strategy_spec import (
     LegSpec,
@@ -142,8 +143,8 @@ class TestEngineAdapterCreditSpreadStop:
         ]
 
         entry_prices = {
-            "24100_CE": 150.0,  # Short leg premium (received)
-            "24200_CE": 100.0,  # Long leg premium (paid)
+            "24100_CE_2026-01-13": 150.0,  # Short leg premium (received)
+            "24200_CE_2026-01-13": 100.0,  # Long leg premium (paid)
             "entry_time": date(2026, 1, 5),
         }
 
@@ -189,8 +190,8 @@ class TestEngineAdapterCreditSpreadStop:
         ]
 
         entry_prices = {
-            "24100_CE": 150.0,  # Long leg premium (paid)
-            "24200_CE": 100.0,  # Short leg premium (received)
+            "24100_CE_2026-01-13": 150.0,  # Long leg premium (paid)
+            "24200_CE_2026-01-13": 100.0,  # Short leg premium (received)
             "entry_time": date(2026, 1, 5),
         }
 
@@ -226,17 +227,14 @@ class TestEngineAdapterCreditSpreadStop:
 
     def test_leg_key_canonical_format(self):
         """Test that leg_key produces canonical format matching data adapter."""
-        from atlas.backtest.engine_adapter import leg_key
 
-        # Key should be int strike + option_type, no expiry
-        assert leg_key(24100.0, "CE") == "24100_CE"
-        assert leg_key(24100, "PE") == "24100_PE"
-        assert leg_key(24200.0, "CE") == "24200_CE"
-        # Expiry should be ignored (chain is per-expiry)
-        assert leg_key(24100.0, "CE", date(2026, 1, 13)) == "24100_CE"
+        # Key should be int strike + option_type + expiry
+        assert leg_key(24100.0, "CE", date(2026, 1, 13)) == "24100_CE_2026-01-13"
+        assert leg_key(24100, "PE", date(2026, 1, 13)) == "24100_PE_2026-01-13"
+        assert leg_key(24200.0, "CE", date(2026, 1, 13)) == "24200_CE_2026-01-13"
 
     def test_entry_prices_use_canonical_keys(self):
-        """Test that entry prices dict uses canonical keys (no expiry, int strike)."""
+        """Test that entry prices dict uses canonical keys (with expiry, int strike)."""
         adapter = create_backtest_adapter(use_mock=True)
         spec = make_credit_spread_spec()
         engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
@@ -262,12 +260,11 @@ class TestEngineAdapterCreditSpreadStop:
 
         entry_prices = engine._get_entry_prices(legs, date(2026, 1, 5), "NIFTY")
 
-        # Keys should be canonical format (no expiry, int strike)
-        assert "24100_CE" in entry_prices
-        assert "24200_CE" in entry_prices
-        # Should NOT have keys with expiry or float strike
+        # Keys should be canonical format (with expiry, int strike)
+        assert "24100_CE_2026-01-13" in entry_prices
+        assert "24200_CE_2026-01-13" in entry_prices
+        # Should NOT have keys with float strike
         assert "24100.0_CE_2026-01-13" not in entry_prices
-        assert "24100.0_CE" not in entry_prices
 
     def test_net_debit_nonzero_for_credit_spread(self):
         """Test that net_debit is non-zero (negative for credit spread) with canonical keys.

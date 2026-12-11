@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
-from atlas.backtest.engine import BacktestBar
+from atlas.backtest.engine import BacktestBar, leg_key
 from atlas.quant.data import DataLoader
 from atlas.quant.fyers_loader import FyersLoader
 from atlas.quant.option_chain import OptionChainCollector
@@ -321,7 +321,7 @@ class BacktestDataAdapter:
                 bid = max(0.05, premium - spread / 2)
                 ask = premium + spread / 2
 
-                key = f"{strike}_{opt_type}"
+                key = leg_key(float(strike), opt_type, expiry)
                 chain[key] = {
                     "strike": float(strike),
                     "option_type": opt_type,
