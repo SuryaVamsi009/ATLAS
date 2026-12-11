@@ -15,8 +15,8 @@ On 1-minute data the exact intrabar stop fill cannot be verified. When
 ``intrabar_stop_slippage_bps > 0`` and a stop is triggered within a bar, the
 fill is assumed at a worse price than the stop:
 
-- Long (debit) stop-loss:  fill at stop_price * (1 + bps / 10000)
-- Short (credit) stop-loss: fill at stop_price * (1 - bps / 10000)
+- Long (debit) stop-loss:  signed fill at stop_price * (1 - bps / 10000)
+- Short (credit) stop-loss: signed fill at -stop_price * (1 + bps / 10000)
 
 When ``intrabar_stop_slippage_bps = 0`` (default), behavior is unchanged.
 """
@@ -460,7 +460,8 @@ class BacktestEngine:
         """Check if position should exit.
 
         Returns (reason, time, prices, stop_fill_price) or None.
-        ``stop_fill_price`` is the slippage-applied stop fill price (Q-8); 0.0
+        ``stop_fill_price`` is the signed, slippage-applied exit premium (Q-8):
+        positive for a debit sale and negative for a credit buy-back. It is 0.0
         unless a stop exit with ``intrabar_stop_slippage_bps > 0``.
         """
         # Load option chain data for this date
@@ -546,7 +547,10 @@ class BacktestEngine:
                 else:
                     # Credit spread (short premium): stop triggers when value RISES.
                     # Adverse fill = buy back at HIGHER price than stop → worse P&L.
-                    stop_fill_price = stop_price * (1.0 + self.intrabar_stop_slippage_bps / 10000.0)
+                    # The negative sign records the buy-back as a cash outflow.
+                    stop_fill_price = -(
+                        stop_price * (1.0 + self.intrabar_stop_slippage_bps / 10000.0)
+                    )
             return (
                 "stop",
                 datetime.combine(trade_date, datetime.min.time()),
