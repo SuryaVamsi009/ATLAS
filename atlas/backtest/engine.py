@@ -392,20 +392,7 @@ class BacktestEngine:
             # 2. Q-6: circuit-breaker — halt new entries on drawdown breach,
             # but keep processing exits for existing positions.
             # Check AFTER exits (which update capital) but BEFORE entries.
-            if (
-                not self.halted
-                and self.circuit_breaker_max_dd_pct is not None
-                and self.capital < self.initial_capital
-            ):
-                peak = max(eq for _d, eq in self.equity_curve)
-                dd = (peak - self.capital) / peak if peak > 0 else 0.0
-                if dd >= self.circuit_breaker_max_dd_pct:
-                    self.halted = True
-                    self.halt_date = trade_date
-                    self.halt_reason = (
-                        f"circuit_breaker_max_dd_pct breached: "
-                        f"drawdown {dd:.4%} >= {self.circuit_breaker_max_dd_pct:.4%}"
-                    )
+            self._check_circuit_breaker(trade_date)
 
             # 3. Evaluate setups for new entries (skipped if halted)
             self._process_entries(trade_date, underlying_symbol, underlying_bars)
@@ -414,6 +401,25 @@ class BacktestEngine:
             self.equity_curve.append((trade_date, self.capital))
 
         return self._compile_result(start_date, end_date)
+
+    def _check_circuit_breaker(self, trade_date: date) -> None:
+        """Q-6 circuit breaker: halt new entries on drawdown breach.
+
+        Drawdown is measured from the peak equity regardless of whether
+        capital is above or below ``initial_capital``, so a deep drawdown
+        during a profitable period still trips the breaker.
+        """
+        if self.halted or self.circuit_breaker_max_dd_pct is None:
+            return
+        peak = max(eq for _d, eq in self.equity_curve)
+        dd = (peak - self.capital) / peak if peak > 0 else 0.0
+        if dd >= self.circuit_breaker_max_dd_pct:
+            self.halted = True
+            self.halt_date = trade_date
+            self.halt_reason = (
+                f"circuit_breaker_max_dd_pct breached: "
+                f"drawdown {dd:.4%} >= {self.circuit_breaker_max_dd_pct:.4%}"
+            )
 
     def _get_trading_days(
         self,
@@ -1165,13 +1171,19 @@ class BacktestEngine:
             "net_expectancy": float(np.mean([t.net_pnl for t in trades])),
         }
 
-    def _max_drawdown_from_pnl(self, pnls: list[float]) -> float:
-        """Max drawdown on a cumulative PnL curve starting at initial_capital.
+    def _max_drawdown_from_pnl(
+        self, pnls: list[float], starting_capital: float | None = None
+    ) -> float:
+        """Max drawdown on a cumulative PnL curve starting at ``starting_capital``.
 
         Used for per-era drawdown where no per-era equity curve exists; each
-        era's curve is built from that era's trades in chronological order.
-        The equity at any point is initial_capital + cumulative_pnl.
+        era's curve is built from that era's trades in chronological order,
+        starting from that era's actual starting capital (capital at the era's
+        first trade date) rather than the overall initial capital.
+        The equity at any point is starting_capital + cumulative_pnl.
+        ``starting_capital=None`` falls back to ``self.initial_capital``.
         """
+        base = self.initial_capital if starting_capital is None else starting_capital
         peak_pnl = 0.0
         running_pnl = 0.0
         max_dd = 0.0
@@ -1179,12 +1191,25 @@ class BacktestEngine:
             running_pnl += pnl
             if running_pnl > peak_pnl:
                 peak_pnl = running_pnl
-            peak_equity = self.initial_capital + peak_pnl
-            current_equity = self.initial_capital + running_pnl
+            peak_equity = base + peak_pnl
+            current_equity = base + running_pnl
             dd = (peak_equity - current_equity) / peak_equity if peak_equity > 0 else 0.0
             if dd > max_dd:
                 max_dd = dd
         return max_dd
+
+    def _era_starting_capital(self, first_trade_date: date) -> float:
+        """Capital at the start of an era: the last equity-curve point on or
+        before the era's first trade date. Falls back to ``initial_capital``
+        when the curve has no such point (e.g. the first era, whose first
+        point is ``(start_date, initial_capital)``).
+        """
+        starting_capital = self.initial_capital
+        for d, eq in self.equity_curve:
+            if d > first_trade_date:
+                break
+            starting_capital = eq
+        return starting_capital
 
     def _sharpe_from_pnl(self, pnls: list[float]) -> float:
         """Sharpe from per-trade PnL as a fraction of initial capital."""
@@ -1240,9 +1265,12 @@ class BacktestEngine:
             era_trades_sorted = sorted(era_trades, key=lambda t: (t.entry_date, t.exit_date))
             tl = self._trade_level_metrics(era_trades_sorted)
             pnls = [t.net_pnl for t in era_trades_sorted]
+            # Drawdown starts from the era's actual starting capital (equity at
+            # the era's first trade date), not the overall initial capital.
+            era_start_capital = self._era_starting_capital(era_trades_sorted[0].entry_date)
             result[era] = {
                 **tl,
-                "max_drawdown": self._max_drawdown_from_pnl(pnls),
+                "max_drawdown": self._max_drawdown_from_pnl(pnls, era_start_capital),
                 "sharpe": self._sharpe_from_pnl(pnls),
             }
         return result

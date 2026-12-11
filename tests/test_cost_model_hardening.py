@@ -18,6 +18,7 @@ from atlas.quant.cost_model import (
     calculate_costs,
     double_cost_check,
 )
+from atlas.quant.reference_data import ReferenceDataManager
 
 TRADE_DATE = date(2026, 11, 28)
 LOT_SIZE = 65
@@ -27,6 +28,7 @@ PREMIUM = 100.0
 # ChargeConfig defaults effective 2026-11-28 (see reference_data.py).
 BROKERAGE_PER_LOT = 20.0
 STT_RATE = 0.000625
+STT_RATE_EXERCISE = 0.00125  # 0.125% on intrinsic value at exercise
 EXCHANGE_RATE = 0.00053
 SEBI_RATE = 0.000001
 STAMP_DUTY_RATE = 0.00003
@@ -152,7 +154,7 @@ class TestSTTPremiumVsExercise:
             is_exercise=True,
             strike=strike,
         )
-        expected_exercise_stt = strike * LOT_SIZE * QUANTITY * STT_RATE
+        expected_exercise_stt = strike * LOT_SIZE * QUANTITY * STT_RATE_EXERCISE
         assert result.stt_on_exercise == pytest.approx(expected_exercise_stt)
         assert result.stt_on_premium == 0.0
         assert result.stt == pytest.approx(expected_exercise_stt)
@@ -173,6 +175,28 @@ class TestSTTPremiumVsExercise:
         result = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE)
         assert result.exercise_assignment_cost == 0.0
         assert result.stt_on_exercise == 0.0
+
+
+class TestReferenceDataExerciseSTTRate:
+    """ChargeConfig must expose a distinct exercise STT rate (0.125%)."""
+
+    def test_charge_config_has_distinct_exercise_rate(self):
+        charges = ReferenceDataManager().get_charges(TRADE_DATE)
+        # Premium-side STT stays at 0.0625%; exercise STT is 0.125%.
+        assert charges.stt_rate == pytest.approx(0.000625)
+        assert charges.stt_rate_exercise == pytest.approx(0.00125)
+
+    def test_exercise_rate_is_double_premium_rate(self):
+        charges = ReferenceDataManager().get_charges(TRADE_DATE)
+        assert charges.stt_rate_exercise == pytest.approx(charges.stt_rate * 2)
+
+    def test_save_load_round_trip_preserves_exercise_rate(self, tmp_path):
+        manager = ReferenceDataManager(data_dir=str(tmp_path))
+        manager.save()
+        reloaded = ReferenceDataManager(data_dir=str(tmp_path))
+        reloaded.load()
+        charges = reloaded.get_charges(TRADE_DATE)
+        assert charges.stt_rate_exercise == pytest.approx(STT_RATE_EXERCISE)
 
 
 class TestDoubleCostCheckThreshold:

@@ -11,10 +11,11 @@ Cost hardening (additive; defaults preserve existing behavior):
   for SELL legs instead of the single premium. Results expose ``bid``, ``ask``
   and ``spread_bps``.
 * STT premium vs exercise: with ``stt_mode="exercise"`` and ``is_exercise=True``,
-  STT is charged on the intrinsic (strike-based) value instead of premium and is
-  reported in ``stt_on_exercise``; premium-side STT is reported in
-  ``stt_on_premium``. ``exercise_assignment_cost`` holds the exercise/assignment
-  path cost.
+  STT is charged on the intrinsic (strike-based) value at the exercise rate
+  (``stt_rate_exercise`` = 0.125%) instead of the premium-side rate
+  (``stt_rate`` = 0.0625%), and is reported in ``stt_on_exercise``; premium-side
+  STT is reported in ``stt_on_premium``. ``exercise_assignment_cost`` holds the
+  exercise/assignment path cost.
 * Double-cost check: ``DOUBLE_COST_THRESHOLD_PCT = 25.0`` documents the guideline
   that 2x slippage cost should not exceed ~25% of premium. ``double_cost_check()``
   still runs ``calculate()`` with 2x slippage; behavior is unchanged.
@@ -122,11 +123,12 @@ class CostModel:
 
         # STT: premium side (current default) vs exercise/intrinsic side.
         # When stt_mode="exercise" and is_exercise=True with a strike given,
-        # STT is charged on the intrinsic (strike-based) value instead of premium.
+        # STT is charged on the intrinsic (strike-based) value at the exercise
+        # rate (0.125%); the premium-side rate (0.0625%) is unchanged.
         stt_on_premium = 0.0
         stt_on_exercise = 0.0
         if is_exercise and stt_mode == "exercise" and strike is not None:
-            stt_on_exercise = strike * lot_size * quantity * charges.stt_rate
+            stt_on_exercise = strike * lot_size * quantity * charges.stt_rate_exercise
             stt = stt_on_exercise
         elif side == "SELL":
             stt_on_premium = notional * charges.stt_rate

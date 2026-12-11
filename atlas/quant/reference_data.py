@@ -45,6 +45,7 @@ class ChargeConfig:
     source: str
     brokerage_per_lot: float = 20.0
     stt_rate: float = 0.000625  # 0.0625% on premium for sell side
+    stt_rate_exercise: float = 0.00125  # 0.125% on intrinsic (strike-based) value at exercise
     exchange_charge_rate: float = 0.00053  # 0.053% on premium
     sebi_rate: float = 0.000001  # ₹1 per crore
     stamp_duty_rate: float = 0.00003  # 0.003% on buy side
@@ -178,6 +179,7 @@ class ReferenceDataManager:
                 source="Fyers/SEBI/NSE 2026 schedule",
                 brokerage_per_lot=20.0,
                 stt_rate=0.000625,
+                stt_rate_exercise=0.00125,
                 exchange_charge_rate=0.00053,
                 sebi_rate=0.000001,
                 stamp_duty_rate=0.00003,
@@ -468,6 +470,7 @@ class ReferenceDataManager:
                     "source": charge.source,
                     "brokerage_per_lot": charge.brokerage_per_lot,
                     "stt_rate": charge.stt_rate,
+                    "stt_rate_exercise": charge.stt_rate_exercise,
                     "exchange_charge_rate": charge.exchange_charge_rate,
                     "sebi_rate": charge.sebi_rate,
                     "stamp_duty_rate": charge.stamp_duty_rate,
@@ -485,9 +488,13 @@ class ReferenceDataManager:
         with open(self.data_dir / "holidays.json", "w") as f:
             json.dump(holidays_data, f, indent=2)
 
-        # Save events
+        # Save events (dates serialized as ISO strings)
+        events_data = [
+            {**e, "date": e["date"].isoformat()} if isinstance(e.get("date"), date) else e
+            for e in self._events
+        ]
         with open(self.data_dir / "events.json", "w") as f:
-            json.dump(self._events, f, indent=2)
+            json.dump(events_data, f, indent=2)
 
         # Save F&O ban list
         with open(self.data_dir / "fo_ban_list.json", "w") as f:
@@ -532,6 +539,7 @@ class ReferenceDataManager:
                         source=c["source"],
                         brokerage_per_lot=c["brokerage_per_lot"],
                         stt_rate=c["stt_rate"],
+                        stt_rate_exercise=c.get("stt_rate_exercise", 0.00125),
                         exchange_charge_rate=c["exchange_charge_rate"],
                         sebi_rate=c["sebi_rate"],
                         stamp_duty_rate=c["stamp_duty_rate"],
@@ -549,11 +557,14 @@ class ReferenceDataManager:
                 Holiday(date.fromisoformat(h["date"]), h["name"], h["type"]) for h in data
             ]
 
-        # Load events
+        # Load events (restore date objects from ISO strings)
         events_file = self.data_dir / "events.json"
         if events_file.exists():
             with open(events_file) as f:
                 self._events = json.load(f)
+            for e in self._events:
+                if isinstance(e.get("date"), str):
+                    e["date"] = date.fromisoformat(e["date"])
 
         # Load F&O ban list
         ban_file = self.data_dir / "fo_ban_list.json"

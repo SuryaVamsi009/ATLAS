@@ -175,6 +175,55 @@ class TestMaxConcurrentPositions:
         assert skips, "expected max_concurrent_positions skip"
 
 
+class TestCircuitBreakerAboveInitialCapital:
+    """Regression: the breaker must trip on drawdown from peak equity even
+    when capital is ABOVE initial capital (deep drawdown during a profitable
+    period). The old ``capital < initial_capital`` guard suppressed this."""
+
+    def test_trips_when_capital_above_initial(self):
+        engine = make_engine(circuit_breaker_max_dd_pct=0.10)
+        engine.equity_curve = [
+            (date(2026, 1, 1), 1_000_000.0),
+            (date(2026, 1, 2), 1_500_000.0),  # peak
+        ]
+        engine.capital = 1_300_000.0  # > initial, but 13.3% below peak
+        engine._check_circuit_breaker(date(2026, 1, 5))
+        assert engine.halted is True
+        assert engine.halt_date == date(2026, 1, 5)
+        assert engine.halt_reason is not None
+        assert "circuit_breaker_max_dd_pct breached" in engine.halt_reason
+
+    def test_no_trip_when_drawdown_below_threshold(self):
+        engine = make_engine(circuit_breaker_max_dd_pct=0.10)
+        engine.equity_curve = [
+            (date(2026, 1, 1), 1_000_000.0),
+            (date(2026, 1, 2), 1_500_000.0),  # peak
+        ]
+        engine.capital = 1_400_000.0  # 6.7% below peak, above initial
+        engine._check_circuit_breaker(date(2026, 1, 5))
+        assert engine.halted is False
+        assert engine.halt_date is None
+
+    def test_trips_when_capital_below_initial(self):
+        # Original behavior preserved: loss below initial capital trips.
+        engine = make_engine(circuit_breaker_max_dd_pct=0.10)
+        engine.capital = 850_000.0  # 15% below the 1_000_000 initial point
+        engine._check_circuit_breaker(date(2026, 1, 5))
+        assert engine.halted is True
+
+    def test_no_trip_at_peak_equity(self):
+        engine = make_engine(circuit_breaker_max_dd_pct=0.10)
+        engine.capital = 1_000_000.0  # at peak, zero drawdown
+        engine._check_circuit_breaker(date(2026, 1, 5))
+        assert engine.halted is False
+
+    def test_disabled_breaker_never_trips(self):
+        engine = make_engine()  # circuit_breaker_max_dd_pct=None
+        engine.capital = 100.0
+        engine._check_circuit_breaker(date(2026, 1, 5))
+        assert engine.halted is False
+
+
 class TestCircuitBreaker:
     def test_halt_blocks_entries(self):
         engine = make_engine()

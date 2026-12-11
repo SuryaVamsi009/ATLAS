@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import pytest
+
 from atlas.backtest.engine import (
     BacktestEngine,
     ClosedTrade,
@@ -148,6 +150,66 @@ class TestPerEraMetrics:
     def test_empty_trades_yields_empty_per_era(self):
         engine = make_engine()
         assert engine._per_era_metrics() == {}
+
+
+class TestPerEraDrawdownStartingCapital:
+    """Per-era max drawdown must start from the era's actual starting capital
+    (equity at the era's first trade date), not the overall initial capital."""
+
+    def test_later_era_drawdown_uses_era_starting_capital(self):
+        engine = make_engine()
+        # Equity grew to 2,000,000 before this era began; the era then loses 300k.
+        engine.equity_curve = [
+            (date(2024, 10, 1), 1_000_000.0),
+            (date(2026, 1, 10), 2_000_000.0),  # capital at era start
+        ]
+        engine.closed_trades = [
+            make_trade(date(2026, 1, 12), "2026_jan_onward", -300_000.0),
+        ]
+        per_era = engine._per_era_metrics()
+        m = per_era["2026_jan_onward"]
+        # 300_000 loss on a 2_000_000 base = 15% drawdown.
+        # (Wrong base of initial_capital=1_000_000 would give 30%.)
+        assert m["max_drawdown"] == pytest.approx(0.15)
+
+    def test_first_era_falls_back_to_initial_capital(self):
+        engine = make_engine()
+        # No equity point on/before the first era's trade dates: falls back to
+        # initial_capital, preserving the original drawdown math.
+        engine.closed_trades = [
+            make_trade(date(2024, 10, 5), "pre_2024_nov", 1000.0),
+            make_trade(date(2024, 10, 6), "pre_2024_nov", -400.0),
+        ]
+        per_era = engine._per_era_metrics()
+        m = per_era["pre_2024_nov"]
+        expected_dd = 400.0 / (engine.initial_capital + 1000.0)
+        assert m["max_drawdown"] == pytest.approx(expected_dd)
+
+    def test_era_starting_capital_picks_last_point_on_or_before_first_trade(self):
+        engine = make_engine()
+        engine.equity_curve = [
+            (date(2026, 1, 1), 1_000_000.0),
+            (date(2026, 1, 10), 1_800_000.0),
+            (date(2026, 1, 20), 2_000_000.0),  # after first trade date
+        ]
+        # Last point on/before 2026-01-12 is the 2026-01-10 point.
+        assert engine._era_starting_capital(date(2026, 1, 12)) == pytest.approx(1_800_000.0)
+        # Date before any point -> initial_capital.
+        assert engine._era_starting_capital(date(2025, 12, 31)) == pytest.approx(
+            engine.initial_capital
+        )
+
+    def test_max_drawdown_from_pnl_accepts_starting_capital(self):
+        engine = make_engine()
+        pnls = [1_000_000.0, -300_000.0]
+        # Base 2_000_000: peak 3.0M -> trough 2.7M = 10% drawdown.
+        assert engine._max_drawdown_from_pnl(pnls, starting_capital=2_000_000.0) == pytest.approx(
+            0.10
+        )
+        # None falls back to initial_capital.
+        base = engine.initial_capital
+        expected = 300_000.0 / (base + 1_000_000.0)
+        assert engine._max_drawdown_from_pnl(pnls) == pytest.approx(expected)
 
 
 class TestAggregateAlongsidePerEra:
