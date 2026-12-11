@@ -523,6 +523,7 @@ class BacktestEngine:
             if current_value <= stop_price:
                 stop_triggered = True
         else:
+            # Credit stop_price is a positive buy-back level.
             if current_value >= stop_price:
                 stop_triggered = True
 
@@ -800,11 +801,12 @@ class BacktestEngine:
             abs(net_debit) if is_debit else self._calculate_max_loss_credit(legs, entry_prices)
         )
 
-        # Stop loss
+        # Stop loss. Credit stops are positive buy-back price levels, while
+        # net_debit remains negative to represent the entry credit.
         if is_debit:
             stop_price = net_debit * (1 - self.spec.stop_loss_pct)
         else:
-            stop_price = net_debit * (1 + self.spec.stop_loss_pct)
+            stop_price = abs(net_debit) * (1 + self.spec.stop_loss_pct)
 
         # Target
         if is_debit:
@@ -890,11 +892,12 @@ class BacktestEngine:
         exit_costs = 0.0
         exit_slippage = 0.0
 
-        # Intrabar stop slippage (Q-8): when stop_fill_price > 0, the position
-        # exited via stop with intrabar slippage applied. Use the position-level
-        # stop_fill_price (which already includes slippage) as the exit value
-        # instead of per-leg mid prices.
-        use_stop_fill = stop_fill_price > 0.0 and exit_reason == "stop"
+        # Intrabar stop slippage (Q-8): when stop_fill_price is nonzero, the
+        # position exited via stop with intrabar slippage applied. Use the
+        # position-level stop_fill_price (which already includes slippage) as
+        # the exit value instead of per-leg mid prices. The nonzero check also
+        # handles any legacy negative credit stop fills defensively.
+        use_stop_fill = stop_fill_price != 0.0 and exit_reason == "stop"
 
         if not use_stop_fill:
             for leg in pos.legs:
