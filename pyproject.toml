@@ -33,7 +33,8 @@ dependencies = [
     "fyers-apiv3>=3.0.0",
     "vollib>=1.0.11",
     "py_vollib_vectorized>=0.1.1",
-    "duckdb>=1.0.0"
+    "duckdb>=1.0.0",
+    "python-dotenv>=1.0.0"
 ]
 
 [project.optional-dependencies]
