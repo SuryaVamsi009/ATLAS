@@ -157,8 +157,8 @@ class AdaptiveBacktestEngine:
         # Current prices for each leg
         current_prices = {}
         for leg in pos.legs:
-            # Chain data keys are "{strike}_{CE/PE}" without expiry
-            key = f"{int(leg['strike'])}_{leg['option_type']}"
+            # Chain data keys are "{strike}_{CE/PE}" without expiry - use canonical leg_key
+            key = leg_key(leg["strike"], leg["option_type"])
             leg_data = chain_data.get(key)
             if leg_data:
                 # Use mid price for mark-to-market
@@ -171,7 +171,7 @@ class AdaptiveBacktestEngine:
 
         # Calculate current P&L
         current_value = sum(
-            current_prices.get(f"{int(leg['strike'])}_{leg['option_type']}", 0) * leg["quantity"]
+            current_prices.get(leg_key(leg["strike"], leg["option_type"]), 0) * leg["quantity"]
             for leg in pos.legs
         )
 
@@ -484,8 +484,8 @@ class AdaptiveBacktestEngine:
         lot_size = self.era_rule.lot_size if self.era_rule else 65
 
         for leg in pos.legs:
-            # Chain data keys are "{strike}_{CE/PE}" without expiry
-            key = f"{int(leg['strike'])}_{leg['option_type']}"
+            # Chain data keys are "{strike}_{CE/PE}" without expiry - use canonical leg_key
+            key = leg_key(leg["strike"], leg["option_type"])
             price = exit_prices.get(key, 0)
 
             exit_action = "SELL" if leg["action"] == "BUY" else "BUY"
