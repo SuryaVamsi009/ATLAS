@@ -142,8 +142,8 @@ class TestEngineAdapterCreditSpreadStop:
         ]
 
         entry_prices = {
-            "24100.0_CE_2026-01-13": 150.0,  # Short leg premium (received)
-            "24200.0_CE_2026-01-13": 100.0,  # Long leg premium (paid)
+            "24100_CE": 150.0,  # Short leg premium (received)
+            "24200_CE": 100.0,  # Long leg premium (paid)
             "entry_time": date(2026, 1, 5),
         }
 
@@ -189,8 +189,8 @@ class TestEngineAdapterCreditSpreadStop:
         ]
 
         entry_prices = {
-            "24100.0_CE_2026-01-13": 150.0,  # Long leg premium (paid)
-            "24200.0_CE_2026-01-13": 100.0,  # Short leg premium (received)
+            "24100_CE": 150.0,  # Long leg premium (paid)
+            "24200_CE": 100.0,  # Short leg premium (received)
             "entry_time": date(2026, 1, 5),
         }
 
@@ -223,6 +223,139 @@ class TestEngineAdapterCreditSpreadStop:
         # (Mock data generates random prices so exact count varies)
         assert result is not None
         # At minimum, verify engine runs without error
+
+    def test_leg_key_canonical_format(self):
+        """Test that leg_key produces canonical format matching data adapter."""
+        from atlas.backtest.engine_adapter import leg_key
+
+        # Key should be int strike + option_type, no expiry
+        assert leg_key(24100.0, "CE") == "24100_CE"
+        assert leg_key(24100, "PE") == "24100_PE"
+        assert leg_key(24200.0, "CE") == "24200_CE"
+        # Expiry should be ignored (chain is per-expiry)
+        assert leg_key(24100.0, "CE", date(2026, 1, 13)) == "24100_CE"
+
+    def test_entry_prices_use_canonical_keys(self):
+        """Test that entry prices dict uses canonical keys (no expiry, int strike)."""
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+
+        from atlas.quant.strategy_spec import LegSpec as SpecLeg
+
+        legs = [
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=date(2026, 1, 13),
+                action="SELL",
+                quantity=1,
+            ),
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=date(2026, 1, 13),
+                action="BUY",
+                quantity=1,
+            ),
+        ]
+
+        entry_prices = engine._get_entry_prices(legs, date(2026, 1, 5), "NIFTY")
+
+        # Keys should be canonical format (no expiry, int strike)
+        assert "24100_CE" in entry_prices
+        assert "24200_CE" in entry_prices
+        # Should NOT have keys with expiry or float strike
+        assert "24100.0_CE_2026-01-13" not in entry_prices
+        assert "24100.0_CE" not in entry_prices
+
+    def test_net_debit_nonzero_for_credit_spread(self):
+        """Test that net_debit is non-zero (negative for credit spread) with canonical keys.
+
+        Bug: engine_adapter used wrong keys in _calculate_position_params,
+        causing all prices to be 0, net_debit=0, and every position becoming
+        a zero-value credit spread (max_profit=0, max_loss=0, stop=0, lots=1).
+        """
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+
+        from atlas.quant.strategy_spec import LegSpec as SpecLeg
+
+        legs = [
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=date(2026, 1, 13),
+                action="SELL",
+                quantity=1,
+            ),
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=date(2026, 1, 13),
+                action="BUY",
+                quantity=1,
+            ),
+        ]
+
+        entry_prices = engine._get_entry_prices(legs, date(2026, 1, 5), "NIFTY")
+
+        net_debit, max_profit, max_loss, stop_price, target_price, time_exit = (
+            engine._calculate_position_params(legs, entry_prices, date(2026, 1, 5))
+        )
+
+        # Credit spread should have negative net_debit (credit received)
+        assert net_debit < 0, f"Credit spread should have negative net_debit, got {net_debit}"
+
+        # max_profit, max_loss, stop_price should all be non-zero
+        assert max_profit != 0, f"max_profit should be non-zero, got {max_profit}"
+        assert max_loss != 0, f"max_loss should be non-zero, got {max_loss}"
+        assert stop_price != 0, f"stop_price should be non-zero, got {stop_price}"
+
+        # lots should be >= 1 (not stuck at 1 due to max_loss=0)
+        assert max_loss > 0, "max_loss should be > 0 for valid sizing"
+
+    def test_net_debit_nonzero_for_debit_spread(self):
+        """Test that net_debit is non-zero (positive for debit spread) with canonical keys."""
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_debit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+
+        from atlas.quant.strategy_spec import LegSpec as SpecLeg
+
+        legs = [
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=date(2026, 1, 13),
+                action="BUY",
+                quantity=1,
+            ),
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=date(2026, 1, 13),
+                action="SELL",
+                quantity=1,
+            ),
+        ]
+
+        entry_prices = engine._get_entry_prices(legs, date(2026, 1, 5), "NIFTY")
+
+        net_debit, max_profit, max_loss, stop_price, target_price, time_exit = (
+            engine._calculate_position_params(legs, entry_prices, date(2026, 1, 5))
+        )
+
+        # Debit spread should have positive net_debit (debit paid)
+        assert net_debit > 0, f"Debit spread should have positive net_debit, got {net_debit}"
+
+        # max_profit, max_loss, stop_price should all be non-zero
+        assert max_profit != 0, f"max_profit should be non-zero, got {max_profit}"
+        assert max_loss != 0, f"max_loss should be non-zero, got {max_loss}"
+        assert stop_price != 0, f"stop_price should be non-zero, got {stop_price}"
+
+        assert max_loss > 0, "max_loss should be > 0 for valid sizing"
 
 
 if __name__ == "__main__":
