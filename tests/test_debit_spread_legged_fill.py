@@ -21,12 +21,11 @@ import pytest
 
 from atlas.backtest.data_adapter import create_backtest_adapter, make_data_loader
 from atlas.backtest.engine import (
+    DEFAULT_COST_CONFIG,
+    BacktestBar,
     BacktestEngine,
     ClosedTrade,
-    CostConfig,
-    DEFAULT_COST_CONFIG,
     Position,
-    BacktestBar,
     calculate_slippage,
     calculate_trade_costs,
     get_era_rule,
@@ -207,9 +206,9 @@ class TestFlagsPreserveExistingBehavior:
         spec = make_spec()
         start, end = date(2026, 1, 1), date(2026, 1, 5)
         r_default = make_engine(spec, seed=42).run(start, end)
-        r_explicit = make_engine(spec, seed=42, simulate_legged_fills=False, per_leg_slippage=False).run(
-            start, end
-        )
+        r_explicit = make_engine(
+            spec, seed=42, simulate_legged_fills=False, per_leg_slippage=False
+        ).run(start, end)
         assert r_default.trades == r_explicit.trades
         assert r_default.equity_curve == r_explicit.equity_curve
         assert r_default.metrics == r_explicit.metrics
@@ -229,7 +228,11 @@ class TestLeggedFillEntry:
             bar = BacktestBar(
                 timestamp=datetime(2026, 1, 5, 15, 30),
                 symbol="NIFTY",
-                open=24000, high=24100, low=23900, close=24000, volume=1000,
+                open=24000,
+                high=24100,
+                low=23900,
+                close=24000,
+                volume=1000,
             )
             engine._process_entries(ENTRY_DATE, "NIFTY", [bar])
             assert len(engine.open_positions) == 1
@@ -246,7 +249,11 @@ class TestLeggedFillEntry:
         bar = BacktestBar(
             timestamp=datetime(2026, 1, 5, 15, 30),
             symbol="NIFTY",
-            open=24000, high=24100, low=23900, close=24000, volume=1000,
+            open=24000,
+            high=24100,
+            low=23900,
+            close=24000,
+            volume=1000,
         )
         engine._process_entries(ENTRY_DATE, "NIFTY", [bar])
         assert len(engine.open_positions) == 1
@@ -270,9 +277,13 @@ class TestPerLegSlippage:
         total_cost_only = 0.0
         total_slip_only = 0.0
         for leg in pos.legs:
-            c = calculate_trade_costs(leg["action"], leg["quantity"], leg["entry_price"], lot, engine.cost_config)
+            c = calculate_trade_costs(
+                leg["action"], leg["quantity"], leg["entry_price"], lot, engine.cost_config
+            )
             total_cost_only += c["total"]
-            total_slip_only += calculate_slippage(leg["entry_price"], lot, leg["quantity"], bps, leg["action"])
+            total_slip_only += calculate_slippage(
+                leg["entry_price"], lot, leg["quantity"], bps, leg["action"]
+            )
         assert entry_costs == pytest.approx(total_cost_only + total_slip_only)
         assert entry_costs == pytest.approx(total_cost_only + expected_slippage)
 
@@ -364,8 +375,7 @@ class TestPerLegSlippageOnClose:
 
         lot = engine.era_rule.lot_size
         bps = engine.cost_config.slippage_bps_per_side
-        expected = (
-            calculate_slippage(110.0, lot, 1, bps, "SELL")
-            + calculate_slippage(95.0, lot, 1, bps, "BUY")
+        expected = calculate_slippage(110.0, lot, 1, bps, "SELL") + calculate_slippage(
+            95.0, lot, 1, bps, "BUY"
         )
         assert closed.total_slippage == pytest.approx(expected)

@@ -25,15 +25,6 @@ try:
 except ImportError:
     FyersLoader = None  # type: ignore
 
-try:
-    from atlas.quant.bhavcopy import BhavcopyIngester, ingest_bhavcopy_range
-    from atlas.quant.option_chain import OptionChainCollector, collect_once
-    from atlas.quant.reference_data import ReferenceDataManager, get_reference_manager
-    from atlas.quant.storage import StorageManager, get_storage
-    from atlas.quant.experiment_registry import ExperimentRegistry, get_registry, register_idea_from_spec
-except ImportError:
-    pass
-
 
 # ---------------------------------------------------------------------------
 # Data Loader Interface
@@ -655,7 +646,7 @@ if __name__ == "__main__":
         print(f"Last bar: {bars[-1]}")
 
     # Test Fyers loader if available
-    if FyersLoader:
+    if FyersLoader is not None:
         try:
             fy = FyersLoader()
             bars = fy.load("^NSEI", "1d", start, end)

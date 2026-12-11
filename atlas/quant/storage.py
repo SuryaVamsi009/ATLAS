@@ -42,8 +42,13 @@ class StorageManager:
         self.option_chains_dir = self.base_dir / "option_chains"
         self.bhavcopy_dir = self.base_dir / "bhavcopy"
 
-        for d in [self.raw_dir, self.cleaned_dir, self.features_dir,
-                  self.option_chains_dir, self.bhavcopy_dir]:
+        for d in [
+            self.raw_dir,
+            self.cleaned_dir,
+            self.features_dir,
+            self.option_chains_dir,
+            self.bhavcopy_dir,
+        ]:
             d.mkdir(parents=True, exist_ok=True)
 
         # SQLite database for experiments, ideas, orders, fills, P&L
@@ -207,26 +212,36 @@ class StorageManager:
             conn.close()
 
     # --- Ideas ---
-    def save_idea(self, idea_id: str, spec_hash: str, spec_version: int,
-                  spec_json: dict, source: str, regime_tags: list[str] = None,
-                  notes: str = "") -> None:
+    def save_idea(
+        self,
+        idea_id: str,
+        spec_hash: str,
+        spec_version: int,
+        spec_json: dict,
+        source: str,
+        regime_tags: list[str] | None = None,
+        notes: str = "",
+    ) -> None:
         """Save a new idea."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT OR REPLACE INTO ideas
                 (idea_id, created_at, source, spec_hash, spec_version, spec_json, status, regime_tags, notes)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                idea_id,
-                datetime.now().isoformat(),
-                source,
-                spec_hash,
-                spec_version,
-                json.dumps(spec_json),
-                "proposed",
-                json.dumps(regime_tags or []),
-                notes,
-            ))
+            """,
+                (
+                    idea_id,
+                    datetime.now().isoformat(),
+                    source,
+                    spec_hash,
+                    spec_version,
+                    json.dumps(spec_json),
+                    "proposed",
+                    json.dumps(regime_tags or []),
+                    notes,
+                ),
+            )
 
     def get_idea(self, idea_id: str) -> dict | None:
         """Get idea by ID."""
@@ -243,41 +258,75 @@ class StorageManager:
         """List ideas, optionally filtered by status."""
         with self._get_conn() as conn:
             if status:
-                rows = conn.execute("SELECT * FROM ideas WHERE status = ? ORDER BY created_at DESC", (status,)).fetchall()
+                rows = conn.execute(
+                    "SELECT * FROM ideas WHERE status = ? ORDER BY created_at DESC", (status,)
+                ).fetchall()
             else:
                 rows = conn.execute("SELECT * FROM ideas ORDER BY created_at DESC").fetchall()
             return [dict(r) for r in rows]
 
     # --- Backtest Runs ---
-    def save_backtest_run(self, run_id: str, idea_id: str, spec_hash: str,
-                          data_start: date, data_end: date,
-                          era_rules: list[str], config_hash: str,
-                          random_seed: int) -> None:
+    def save_backtest_run(
+        self,
+        run_id: str,
+        idea_id: str,
+        spec_hash: str,
+        data_start: date,
+        data_end: date,
+        era_rules: list[str],
+        config_hash: str,
+        random_seed: int,
+    ) -> None:
         """Save a new backtest run."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO backtest_runs
                 (run_id, idea_id, spec_hash, created_at, data_start, data_end,
                  era_rules, config_hash, random_seed, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                run_id, idea_id, spec_hash, datetime.now().isoformat(),
-                data_start.isoformat(), data_end.isoformat(),
-                json.dumps(era_rules), config_hash, random_seed, "running"
-            ))
+            """,
+                (
+                    run_id,
+                    idea_id,
+                    spec_hash,
+                    datetime.now().isoformat(),
+                    data_start.isoformat(),
+                    data_end.isoformat(),
+                    json.dumps(era_rules),
+                    config_hash,
+                    random_seed,
+                    "running",
+                ),
+            )
 
-    def complete_backtest_run(self, run_id: str, metrics: dict, trades: list,
-                              equity_curve: list, status: str = "completed",
-                              error_message: str = "") -> None:
+    def complete_backtest_run(
+        self,
+        run_id: str,
+        metrics: dict,
+        trades: list,
+        equity_curve: list,
+        status: str = "completed",
+        error_message: str = "",
+    ) -> None:
         """Mark backtest run as completed."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE backtest_runs
                 SET status = ?, metrics_json = ?, trades_json = ?,
                     equity_curve_json = ?, error_message = ?
                 WHERE run_id = ?
-            """, (status, json.dumps(metrics), json.dumps(trades),
-                  json.dumps(equity_curve), error_message, run_id))
+            """,
+                (
+                    status,
+                    json.dumps(metrics),
+                    json.dumps(trades),
+                    json.dumps(equity_curve),
+                    error_message,
+                    run_id,
+                ),
+            )
 
     def get_backtest_run(self, run_id: str) -> dict | None:
         """Get backtest run by ID."""
@@ -289,123 +338,217 @@ class StorageManager:
     def save_validation_results(self, run_id: str, results: dict) -> None:
         """Save validation battery results."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT OR REPLACE INTO validation_results
                 (run_id, walk_forward_json, deflated_sharpe, pbo,
                  null_test_json, cross_check_json, stress_tests_json,
                  sensitivity_tests_json, gate_r1_passed, gate_r1_details_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                run_id,
-                json.dumps(results.get("walk_forward")),
-                results.get("deflated_sharpe"),
-                results.get("pbo"),
-                json.dumps(results.get("null_test")),
-                json.dumps(results.get("cross_check")),
-                json.dumps(results.get("stress_tests")),
-                json.dumps(results.get("sensitivity_tests")),
-                int(results.get("gate_r1_passed", False)),
-                json.dumps(results.get("gate_r1_details")),
-            ))
+            """,
+                (
+                    run_id,
+                    json.dumps(results.get("walk_forward")),
+                    results.get("deflated_sharpe"),
+                    results.get("pbo"),
+                    json.dumps(results.get("null_test")),
+                    json.dumps(results.get("cross_check")),
+                    json.dumps(results.get("stress_tests")),
+                    json.dumps(results.get("sensitivity_tests")),
+                    int(results.get("gate_r1_passed", False)),
+                    json.dumps(results.get("gate_r1_details")),
+                ),
+            )
 
     # --- Trades ---
-    def save_trade(self, trade_id: str, run_id: str, idea_id: str,
-                   spec_hash: str, entry_date: date, entry_time: datetime,
-                   symbol: str, legs: list, regime_tag: str,
-                   dte_at_entry: int) -> None:
+    def save_trade(
+        self,
+        trade_id: str,
+        run_id: str,
+        idea_id: str,
+        spec_hash: str,
+        entry_date: date,
+        entry_time: datetime,
+        symbol: str,
+        legs: list,
+        regime_tag: str,
+        dte_at_entry: int,
+    ) -> None:
         """Save a new trade."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO trades
                 (trade_id, run_id, idea_id, spec_hash, entry_date, entry_time,
                  symbol, legs_json, regime_tag, dte_at_entry, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                trade_id, run_id, idea_id, spec_hash,
-                entry_date.isoformat(), entry_time.isoformat(),
-                symbol, json.dumps(legs), regime_tag, dte_at_entry, "open"
-            ))
+            """,
+                (
+                    trade_id,
+                    run_id,
+                    idea_id,
+                    spec_hash,
+                    entry_date.isoformat(),
+                    entry_time.isoformat(),
+                    symbol,
+                    json.dumps(legs),
+                    regime_tag,
+                    dte_at_entry,
+                    "open",
+                ),
+            )
 
-    def close_trade(self, trade_id: str, exit_date: date, exit_time: datetime,
-                    exit_reason: str, net_pnl: float, gross_pnl: float,
-                    total_costs: float, total_slippage: float,
-                    days_held: int, max_adverse: float, max_favorable: float) -> None:
+    def close_trade(
+        self,
+        trade_id: str,
+        exit_date: date,
+        exit_time: datetime,
+        exit_reason: str,
+        net_pnl: float,
+        gross_pnl: float,
+        total_costs: float,
+        total_slippage: float,
+        days_held: int,
+        max_adverse: float,
+        max_favorable: float,
+    ) -> None:
         """Close a trade with P&L."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE trades
                 SET exit_date = ?, exit_time = ?, exit_reason = ?,
                     net_pnl = ?, gross_pnl = ?, total_costs = ?,
                     total_slippage = ?, days_held = ?,
                     max_adverse = ?, max_favorable = ?, status = 'closed'
                 WHERE trade_id = ?
-            """, (
-                exit_date.isoformat(), exit_time.isoformat(), exit_reason,
-                net_pnl, gross_pnl, total_costs, total_slippage,
-                days_held, max_adverse, max_favorable, trade_id
-            ))
+            """,
+                (
+                    exit_date.isoformat(),
+                    exit_time.isoformat(),
+                    exit_reason,
+                    net_pnl,
+                    gross_pnl,
+                    total_costs,
+                    total_slippage,
+                    days_held,
+                    max_adverse,
+                    max_favorable,
+                    trade_id,
+                ),
+            )
 
     # --- Orders ---
-    def save_order(self, order_id: str, trade_id: str, leg_symbol: str,
-                   side: str, quantity: int, order_type: str,
-                   price: float | None = None, trigger_price: float | None = None) -> None:
+    def save_order(
+        self,
+        order_id: str,
+        trade_id: str,
+        leg_symbol: str,
+        side: str,
+        quantity: int,
+        order_type: str,
+        price: float | None = None,
+        trigger_price: float | None = None,
+    ) -> None:
         """Save a new order."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO orders
                 (order_id, trade_id, leg_symbol, side, quantity, order_type,
                  price, trigger_price, status, placed_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                order_id, trade_id, leg_symbol, side, quantity, order_type,
-                price, trigger_price, "pending", datetime.now().isoformat()
-            ))
+            """,
+                (
+                    order_id,
+                    trade_id,
+                    leg_symbol,
+                    side,
+                    quantity,
+                    order_type,
+                    price,
+                    trigger_price,
+                    "pending",
+                    datetime.now().isoformat(),
+                ),
+            )
 
-    def update_order(self, order_id: str, status: str,
-                     broker_order_id: str = "", filled_price: float | None = None,
-                     filled_quantity: int | None = None) -> None:
+    def update_order(
+        self,
+        order_id: str,
+        status: str,
+        broker_order_id: str = "",
+        filled_price: float | None = None,
+        filled_quantity: int | None = None,
+    ) -> None:
         """Update order status."""
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE orders
                 SET status = ?, broker_order_id = ?, updated_at = ?
                 WHERE order_id = ?
-            """, (status, broker_order_id, datetime.now().isoformat(), order_id))
+            """,
+                (status, broker_order_id, datetime.now().isoformat(), order_id),
+            )
 
             if filled_price is not None and filled_quantity is not None:
-                conn.execute("""
+                conn.execute(
+                    """
                     INSERT INTO fills (fill_id, order_id, fill_price, fill_quantity, fill_time)
                     VALUES (?, ?, ?, ?, ?)
-                """, (f"{order_id}_fill_{int(datetime.now().timestamp())}", order_id,
-                      filled_price, filled_quantity, datetime.now().isoformat()))
+                """,
+                    (
+                        f"{order_id}_fill_{int(datetime.now().timestamp())}",
+                        order_id,
+                        filled_price,
+                        filled_quantity,
+                        datetime.now().isoformat(),
+                    ),
+                )
 
     # --- Reconciliation ---
-    def save_reconciliation(self, d: date, run_id: str,
-                            expected_positions: list, actual_positions: list,
-                            expected_cash: float, actual_cash: float,
-                            discrepancies: list) -> None:
+    def save_reconciliation(
+        self,
+        d: date,
+        run_id: str,
+        expected_positions: list,
+        actual_positions: list,
+        expected_cash: float,
+        actual_cash: float,
+        discrepancies: list,
+    ) -> None:
         """Save daily reconciliation."""
         position_match = 1 if expected_positions == actual_positions else 0
         cash_match = 1 if abs(expected_cash - actual_cash) < 0.01 else 0
 
         with self._get_conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT OR REPLACE INTO reconciliation
                 (date, run_id, expected_positions_json, actual_positions_json,
                  expected_cash, actual_cash, position_match, cash_match,
                  discrepancies_json, reconciled_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                d.isoformat(), run_id,
-                json.dumps(expected_positions), json.dumps(actual_positions),
-                expected_cash, actual_cash, position_match, cash_match,
-                json.dumps(discrepancies), datetime.now().isoformat()
-            ))
+            """,
+                (
+                    d.isoformat(),
+                    run_id,
+                    json.dumps(expected_positions),
+                    json.dumps(actual_positions),
+                    expected_cash,
+                    actual_cash,
+                    position_match,
+                    cash_match,
+                    json.dumps(discrepancies),
+                    datetime.now().isoformat(),
+                ),
+            )
 
     # --- Parquet Helpers ---
-    def write_partitioned_parquet(self, df: pd.DataFrame,
-                                  partition_dir: Path,
-                                  partition_cols: list[str]) -> int:
+    def write_partitioned_parquet(
+        self, df: pd.DataFrame, partition_dir: Path, partition_cols: list[str]
+    ) -> int:
         """Write DataFrame to partitioned Parquet.
 
         Args:
@@ -426,7 +569,9 @@ class StorageManager:
         for keys, group in grouped:
             # Build partition path
             path_parts = []
-            for col, val in zip(partition_cols, keys if isinstance(keys, tuple) else (keys,)):
+            for col, val in zip(
+                partition_cols, keys if isinstance(keys, tuple) else (keys,), strict=False
+            ):
                 safe_val = str(val).replace("/", "_").replace(" ", "_")
                 path_parts.append(f"{col}={safe_val}")
 
@@ -434,7 +579,9 @@ class StorageManager:
             partition_path.mkdir(parents=True, exist_ok=True)
 
             # Use first partition column as filename
-            file_name = f"{partition_cols[0]}={keys[0] if isinstance(keys, tuple) else keys}.parquet"
+            file_name = (
+                f"{partition_cols[0]}={keys[0] if isinstance(keys, tuple) else keys}.parquet"
+            )
             file_path = partition_path / file_name
 
             # Prepare data (drop partition columns)
@@ -459,8 +606,9 @@ class StorageManager:
 
         return rows_written
 
-    def read_partition(self, partition_dir: Path,
-                       filters: dict[str, Any] | None = None) -> pd.DataFrame:
+    def read_partition(
+        self, partition_dir: Path, filters: dict[str, Any] | None = None
+    ) -> pd.DataFrame:
         """Read partitioned Parquet with optional filters."""
         if not partition_dir.exists():
             return pd.DataFrame()
@@ -521,9 +669,16 @@ if __name__ == "__main__":
 
     # Test backtest run
     run_id = "test_run_001"
-    storage.save_backtest_run(run_id, idea_id, "hash123",
-                              date(2026, 1, 1), date(2026, 1, 31),
-                              ["era_2026"], "config_hash", 42)
+    storage.save_backtest_run(
+        run_id,
+        idea_id,
+        "hash123",
+        date(2026, 1, 1),
+        date(2026, 1, 31),
+        ["era_2026"],
+        "config_hash",
+        42,
+    )
     storage.complete_backtest_run(run_id, {"net_expectancy": 100.0}, [], [])
     run = storage.get_backtest_run(run_id)
     print(f"Run: {run}")

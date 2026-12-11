@@ -9,19 +9,15 @@ Connects the backtest engine to the ATLAS data layer:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
-from typing import Any, Callable, Optional
 
-import pandas as pd
-
+from atlas.backtest.engine import BacktestBar
 from atlas.quant.data import DataLoader
 from atlas.quant.fyers_loader import FyersLoader
-from atlas.quant.option_chain import OptionChainCollector, collect_once
-from atlas.quant.storage import StorageManager, get_storage
+from atlas.quant.option_chain import OptionChainCollector
 from atlas.quant.reference_data import ReferenceDataManager, get_reference_manager
-from atlas.backtest.engine import BacktestBar
-
+from atlas.quant.storage import StorageManager, get_storage
 
 # ---------------------------------------------------------------------------
 # Data Adapter
@@ -33,10 +29,10 @@ class BacktestDataAdapter:
 
     def __init__(
         self,
-        underlying_loader: Optional[DataLoader] = None,
-        storage: Optional[StorageManager] = None,
-        reference_data: Optional[ReferenceDataManager] = None,
-        option_chain_collector: Optional[OptionChainCollector] = None,
+        underlying_loader: DataLoader | None = None,
+        storage: StorageManager | None = None,
+        reference_data: ReferenceDataManager | None = None,
+        option_chain_collector: OptionChainCollector | None = None,
         use_mock: bool = False,
     ):
         """
@@ -67,7 +63,12 @@ class BacktestDataAdapter:
         if self.use_mock or self.underlying_loader is None:
             return self._mock_underlying_bars(symbol, timeframe, start, end)
 
-        raw_bars = self.underlying_loader.load(symbol, timeframe, start, end)
+        raw_bars = self.underlying_loader.load(
+            symbol,
+            timeframe,
+            datetime.combine(start, datetime.min.time()),
+            datetime.combine(end, datetime.min.time()),
+        )
         return self._raw_to_bars(raw_bars, symbol)
 
     def load_option_chain(
@@ -104,10 +105,11 @@ class BacktestDataAdapter:
             chain = self._mock_option_chain(underlying, expiry, trade_date)
         else:
             # Try to load from storage first
-            chain = self.storage.read_option_chain(underlying, trade_date, expiry)
+            chain = self.storage.read_option_chain(underlying, trade_date, expiry)  # type: ignore[attr-defined]
             if not chain:
-                # Collect live (for paper trading) or return mock
-                chain = collect_once(self.option_chain_collector, underlying, expiry)
+                # Collect live (for paper trading) - collect_once returns count, not chain
+                # Fall back to mock for backtesting
+                chain = self._mock_option_chain(underlying, expiry, trade_date)  # type: ignore[attr-defined]
 
         self._chain_cache[cache_key] = chain
         return chain
@@ -124,10 +126,10 @@ class BacktestDataAdapter:
         chain = self.load_option_chain(underlying, expiry, trade_date)
 
         candidates = []
-        for key, data in chain.items():
-            if data['option_type'] == option_type and data['delta'] is not None:
-                diff = abs(data['delta'] - target_delta)
-                candidates.append((diff, data['strike']))
+        for _key, data in chain.items():
+            if data["option_type"] == option_type and data["delta"] is not None:
+                diff = abs(data["delta"] - target_delta)
+                candidates.append((diff, data["strike"]))
 
         candidates.sort()
         return [s for _, s in candidates[:5]]  # Top 5 nearest
@@ -139,7 +141,9 @@ class BacktestDataAdapter:
     ) -> float:
         """Get ATM strike for underlying on trade_date."""
         # Load underlying close price
-        bars = self.load_underlying_bars(underlying, "1d", trade_date, trade_date + timedelta(days=1))
+        bars = self.load_underlying_bars(
+            underlying, "1d", trade_date, trade_date + timedelta(days=1)
+        )
         if bars:
             close = bars[-1].close
             # Round to nearest 50 for NIFTY
@@ -150,7 +154,7 @@ class BacktestDataAdapter:
         self,
         underlying: str,
         from_date: date,
-        to_date: Optional[date] = None,
+        to_date: date | None = None,
     ) -> list[date]:
         """Get list of weekly/monthly expiries in range."""
         return self.reference_data.get_expiries(underlying, from_date, to_date)
@@ -161,7 +165,7 @@ class BacktestDataAdapter:
         entry_date: date,
         dte_min: int = 7,
         dte_max: int = 13,
-    ) -> Optional[date]:
+    ) -> date | None:
         """Get weekly expiry with DTE in range at entry."""
         expiries = self.get_expiries(underlying, entry_date, entry_date + timedelta(days=30))
         for exp in expiries:
@@ -182,11 +186,17 @@ class BacktestDataAdapter:
         for b in raw_bars:
             ts_ms = int(b[0])
             dt = datetime.fromtimestamp(ts_ms / 1000.0)
-            bars.append(BacktestBar(
-                timestamp=dt,
-                symbol=symbol,
-                open=b[1], high=b[2], low=b[3], close=b[4], volume=b[5]
-            ))
+            bars.append(
+                BacktestBar(
+                    timestamp=dt,
+                    symbol=symbol,
+                    open=b[1],
+                    high=b[2],
+                    low=b[3],
+                    close=b[4],
+                    volume=b[5],
+                )
+            )
         return bars
 
     def _mock_underlying_bars(
@@ -198,6 +208,7 @@ class BacktestDataAdapter:
     ) -> list[BacktestBar]:
         """Generate mock underlying bars for testing."""
         import numpy as np
+
         np.random.seed(42)
 
         bars = []
@@ -219,11 +230,17 @@ class BacktestDataAdapter:
                 close = price * (1 + np.random.normal(0, 0.01))
                 volume = int(np.random.lognormal(13, 0.5))
 
-                bars.append(BacktestBar(
-                    timestamp=current.replace(hour=15, minute=30),
-                    symbol=symbol,
-                    open=open_, high=high, low=low, close=close, volume=volume
-                ))
+                bars.append(
+                    BacktestBar(
+                        timestamp=current.replace(hour=15, minute=30),
+                        symbol=symbol,
+                        open=open_,
+                        high=high,
+                        low=low,
+                        close=close,
+                        volume=volume,
+                    )
+                )
                 price = close
                 current += timedelta(days=1)
             else:
@@ -235,11 +252,17 @@ class BacktestDataAdapter:
                     close = price * (1 + np.random.normal(0, 0.0015))
                     volume = int(np.random.lognormal(10, 0.5))
 
-                    bars.append(BacktestBar(
-                        timestamp=current,
-                        symbol=symbol,
-                        open=open_, high=high, low=low, close=close, volume=volume
-                    ))
+                    bars.append(
+                        BacktestBar(
+                            timestamp=current,
+                            symbol=symbol,
+                            open=open_,
+                            high=high,
+                            low=low,
+                            close=close,
+                            volume=volume,
+                        )
+                    )
                     price = close
                     current += timedelta(minutes=60)
                 current = current.replace(hour=9, minute=15) + timedelta(days=1)
@@ -254,10 +277,13 @@ class BacktestDataAdapter:
     ) -> dict[str, dict]:
         """Generate mock option chain for testing."""
         import numpy as np
+
         np.random.seed(hash(f"{underlying}_{expiry}_{trade_date}") % 2**32)
 
         # Get underlying price
-        bars = self._mock_underlying_bars(underlying, "1d", trade_date, trade_date + timedelta(days=1))
+        bars = self._mock_underlying_bars(
+            underlying, "1d", trade_date, trade_date + timedelta(days=1)
+        )
         spot = bars[-1].close if bars else 24000
 
         chain = {}
@@ -265,7 +291,7 @@ class BacktestDataAdapter:
 
         # Generate strikes around ATM
         for strike in range(atm - 500, atm + 550, 50):
-            for opt_type in ['CE', 'PE']:
+            for opt_type in ["CE", "PE"]:
                 moneyness = (strike - spot) / spot
 
                 # Rough Black-Scholes approximation for IV and Greeks
@@ -278,14 +304,14 @@ class BacktestDataAdapter:
                 iv = max(0.05, base_iv + np.random.normal(0, 0.02))
 
                 # Delta approximation
-                if opt_type == 'CE':
+                if opt_type == "CE":
                     delta = 0.5 + moneyness * 10  # Rough
                 else:
                     delta = -0.5 + moneyness * 10
                 delta = max(-1, min(1, delta))
 
                 # Premium
-                intrinsic = max(0, (spot - strike) if opt_type == 'CE' else (strike - spot))
+                intrinsic = max(0, (spot - strike) if opt_type == "CE" else (strike - spot))
                 time_value = spot * iv * np.sqrt(dte / 365) * 0.4
                 premium = intrinsic + time_value
 
@@ -297,19 +323,19 @@ class BacktestDataAdapter:
 
                 key = f"{strike}_{opt_type}"
                 chain[key] = {
-                    'strike': float(strike),
-                    'option_type': opt_type,
-                    'expiry': expiry,
-                    'bid': round(bid, 2),
-                    'ask': round(ask, 2),
-                    'last': round(premium, 2),
-                    'oi': float(int(np.random.lognormal(10, 1))),
-                    'volume': float(int(np.random.lognormal(8, 1))),
-                    'iv': round(iv, 4),
-                    'delta': round(delta, 4),
-                    'gamma': round(abs(delta) * 0.01 * np.random.uniform(0.5, 2), 6),
-                    'theta': round(-premium * 0.01 * np.random.uniform(0.5, 2), 2),
-                    'vega': round(premium * np.sqrt(dte / 365) * 0.1, 2),
+                    "strike": float(strike),
+                    "option_type": opt_type,
+                    "expiry": expiry,
+                    "bid": round(bid, 2),
+                    "ask": round(ask, 2),
+                    "last": round(premium, 2),
+                    "oi": float(int(np.random.lognormal(10, 1))),
+                    "volume": float(int(np.random.lognormal(8, 1))),
+                    "iv": round(iv, 4),
+                    "delta": round(delta, 4),
+                    "gamma": round(abs(delta) * 0.01 * np.random.uniform(0.5, 2), 6),
+                    "theta": round(-premium * 0.01 * np.random.uniform(0.5, 2), 2),
+                    "vega": round(premium * np.sqrt(dte / 365) * 0.1, 2),
                 }
 
         return chain
@@ -322,7 +348,7 @@ class BacktestDataAdapter:
 
 def create_backtest_adapter(
     use_fyers: bool = False,
-    cache_dir: Optional[str] = None,
+    cache_dir: str | None = None,
     use_mock: bool = False,
 ) -> BacktestDataAdapter:
     """Create a backtest data adapter with optional Fyers integration."""
@@ -332,8 +358,8 @@ def create_backtest_adapter(
     if use_fyers and not use_mock:
         try:
             underlying_loader = FyersLoader(cache_dir=cache_dir)
-            from atlas.quant.option_chain import OptionChainCollector
-            option_chain_collector = OptionChainCollector(underlying_loader)
+            # OptionChainCollector requires output_dir, not a loader.
+            # For backtesting, we use mock option chains.
         except Exception:
             pass  # Fall back to mock
 
@@ -351,8 +377,10 @@ def create_backtest_adapter(
 
 def make_data_loader(adapter: BacktestDataAdapter) -> Callable:
     """Create a data_loader function compatible with BacktestEngine."""
+
     def loader(symbol: str, timeframe: str, start: date, end: date) -> list[BacktestBar]:
         return adapter.load_underlying_bars(symbol, timeframe, start, end)
+
     return loader
 
 
@@ -364,8 +392,12 @@ if __name__ == "__main__":
     bars = adapter.load_underlying_bars("NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 10))
     print(f"Loaded {len(bars)} daily bars")
     if bars:
-        print(f"  First: {bars[0].timestamp} O={bars[0].open:.0f} H={bars[0].high:.0f} L={bars[0].low:.0f} C={bars[0].close:.0f}")
-        print(f"  Last:  {bars[-1].timestamp} O={bars[-1].open:.0f} H={bars[-1].high:.0f} L={bars[-1].low:.0f} C={bars[-1].close:.0f}")
+        print(
+            f"  First: {bars[0].timestamp} O={bars[0].open:.0f} H={bars[0].high:.0f} L={bars[0].low:.0f} C={bars[0].close:.0f}"
+        )
+        print(
+            f"  Last:  {bars[-1].timestamp} O={bars[-1].open:.0f} H={bars[-1].high:.0f} L={bars[-1].low:.0f} C={bars[-1].close:.0f}"
+        )
 
     # Test option chain
     chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
@@ -376,7 +408,9 @@ if __name__ == "__main__":
         print(f"  ATM CE: bid={c['bid']} ask={c['ask']} iv={c['iv']} delta={c['delta']}")
 
     # Test strikes for delta
-    strikes = adapter.get_strikes_for_delta("NIFTY", date(2026, 1, 13), 0.40, "CE", date(2026, 1, 5))
+    strikes = adapter.get_strikes_for_delta(
+        "NIFTY", date(2026, 1, 13), 0.40, "CE", date(2026, 1, 5)
+    )
     print(f"\nStrikes near 0.40 delta CE: {strikes}")
 
     # Test weekly expiry

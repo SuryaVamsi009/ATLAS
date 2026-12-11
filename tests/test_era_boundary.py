@@ -77,7 +77,9 @@ class TestEraBoundaryLotSize:
         assert get_era_rule(date(2026, 1, 1)).lot_size == 65
 
     def test_all_four_eras_defined(self):
-        names = [r.name for r in __import__("atlas.backtest.engine", fromlist=["ERA_RULES"]).ERA_RULES]
+        names = [
+            r.name for r in __import__("atlas.backtest.engine", fromlist=["ERA_RULES"]).ERA_RULES
+        ]
         assert names == [
             "pre_2024_nov",
             "2024_nov_to_2025_aug",

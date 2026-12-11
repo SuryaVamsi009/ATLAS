@@ -10,8 +10,6 @@ Runs as background process during market hours.
 
 from __future__ import annotations
 
-import os
-import signal
 import threading
 import time
 import warnings
@@ -30,7 +28,7 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 IST = ZoneInfo("Asia/Kolkata")
 
 # Market hours
-MARKET_OPEN = 9 * 60 + 15   # 09:15
+MARKET_OPEN = 9 * 60 + 15  # 09:15
 MARKET_CLOSE = 15 * 60 + 30  # 15:30
 
 # Collection interval (seconds)
@@ -65,7 +63,7 @@ class OptionChainCollector:
         self._stop_event = threading.Event()
 
         # Stats
-        self.stats = {
+        self.stats: dict[str, int | str | None] = {
             "collections_completed": 0,
             "collections_failed": 0,
             "total_snapshots": 0,
@@ -91,7 +89,7 @@ class OptionChainCollector:
             # For NIFTY, weekly expiries every Tuesday
             # Get next 3 Tuesdays
             today = date.today()
-            expiries = []
+            expiries: list[date] = []
             current = today
             while len(expiries) < 3:
                 if current.weekday() == 1:  # Tuesday
@@ -161,7 +159,9 @@ class OptionChainCollector:
 
                         # Write partitioned parquet
                         # Structure: date=YYYY-MM-DD/expiry=YYYY-MM-DD/strike=XXXXX.parquet
-                        expiry_dir = self.output_dir / f"date={date_str}" / f"expiry={expiry.isoformat()}"
+                        expiry_dir = (
+                            self.output_dir / f"date={date_str}" / f"expiry={expiry.isoformat()}"
+                        )
                         expiry_dir.mkdir(parents=True, exist_ok=True)
 
                         strike_file = expiry_dir / f"strike={int(strike)}.parquet"
@@ -172,7 +172,9 @@ class OptionChainCollector:
                             try:
                                 existing = pd.read_parquet(strike_file)
                                 combined = pd.concat([existing, record_df], ignore_index=True)
-                                combined = combined.drop_duplicates(subset=["timestamp", "symbol"], keep="last")
+                                combined = combined.drop_duplicates(
+                                    subset=["timestamp", "symbol"], keep="last"
+                                )
                                 combined.to_parquet(strike_file, index=False)
                             except Exception:
                                 record_df.to_parquet(strike_file, index=False)
@@ -183,28 +185,34 @@ class OptionChainCollector:
 
             except Exception as e:
                 print(f"Error collecting snapshot for {underlying}: {e}")
-                self.stats["collections_failed"] += 1
+                self.stats["collections_failed"] += 1  # type: ignore[operator]
                 continue
 
         if total_snapshots > 0:
-            self.stats["collections_completed"] += 1
-            self.stats["total_snapshots"] += total_snapshots
+            self.stats["collections_completed"] += 1  # type: ignore[operator]
+            self.stats["total_snapshots"] += total_snapshots  # type: ignore[operator]
             self.stats["last_collection"] = now.isoformat()
 
         return total_snapshots
 
     def _run_loop(self) -> None:
         """Main collection loop."""
-        print(f"Option chain collector started. Market hours: 09:15-15:30 IST. Interval: {self.interval}s")
+        print(
+            f"Option chain collector started. Market hours: 09:15-15:30 IST. Interval: {self.interval}s"
+        )
 
         while not self._stop_event.is_set():
             if self._is_market_hours():
-                print(f"[{datetime.now(IST).strftime('%H:%M:%S')}] Collecting option chain snapshots...")
+                print(
+                    f"[{datetime.now(IST).strftime('%H:%M:%S')}] Collecting option chain snapshots..."
+                )
                 count = self.collect_snapshot()
                 if count > 0:
                     print(f"  Collected {count} option contracts")
             else:
-                if datetime.now(IST).hour < 9 or (datetime.now(IST).hour == 9 and datetime.now(IST).minute < 15):
+                if datetime.now(IST).hour < 9 or (
+                    datetime.now(IST).hour == 9 and datetime.now(IST).minute < 15
+                ):
                     print(f"[{datetime.now(IST).strftime('%H:%M:%S')}] Pre-market, waiting...")
                 else:
                     print(f"[{datetime.now(IST).strftime('%H:%M:%S')}] Post-market, waiting...")

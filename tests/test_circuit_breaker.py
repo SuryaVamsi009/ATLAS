@@ -19,8 +19,6 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-import pytest
-
 from atlas.backtest.engine import BacktestEngine, Position
 from atlas.quant.strategy_spec import (
     LegSpec,
@@ -64,12 +62,12 @@ def make_spec() -> StrategySpec:
 
 
 def make_engine(**kwargs) -> BacktestEngine:
-    defaults = dict(
-        spec=make_spec(),
-        data_loader=lambda *a, **k: [],
-        initial_capital=1_000_000,
-        random_seed=42,
-    )
+    defaults = {
+        "spec": make_spec(),
+        "data_loader": lambda *a, **k: [],
+        "initial_capital": 1_000_000,
+        "random_seed": 42,
+    }
     defaults.update(kwargs)
     return BacktestEngine(**defaults)
 
@@ -128,7 +126,7 @@ class TestMaxPositionSizePct:
     def test_blocks_oversized_position(self):
         engine = make_engine(max_position_size_pct=0.0001)  # limit = 100 INR
         engine._get_entry_prices = lambda legs, d: {
-            f"{l.strike}_{l.option_type.value}": 100.0 for l in legs
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
@@ -140,7 +138,7 @@ class TestMaxPositionSizePct:
     def test_allows_within_limit(self):
         engine = make_engine(max_position_size_pct=1.0)
         engine._get_entry_prices = lambda legs, d: {
-            f"{l.strike}_{l.option_type.value}": 100.0 for l in legs
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
@@ -154,7 +152,7 @@ class TestMaxConcentrationPct:
         engine = make_engine(max_concentration_pct=0.0001)  # tiny limit
         engine.open_positions.append(make_position(net_debit=5000.0))
         engine._get_entry_prices = lambda legs, d: {
-            f"{l.strike}_{l.option_type.value}": 100.0 for l in legs
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
@@ -168,7 +166,7 @@ class TestMaxConcurrentPositions:
         engine = make_engine(max_concurrent_positions=1)
         engine.open_positions.append(make_position(net_debit=100.0))
         engine._get_entry_prices = lambda legs, d: {
-            f"{l.strike}_{l.option_type.value}": 100.0 for l in legs
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
@@ -184,7 +182,7 @@ class TestCircuitBreaker:
         engine.halt_date = date(2026, 1, 3)
         engine.halt_reason = "circuit_breaker_max_dd_pct breached"
         engine._get_entry_prices = lambda legs, d: {
-            f"{l.strike}_{l.option_type.value}": 100.0 for l in legs
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
@@ -208,7 +206,7 @@ class TestCircuitBreaker:
         # Drain capital each day via a large entry cost so drawdown breaches.
         engine = make_engine(circuit_breaker_max_dd_pct=0.10)  # 10% DD
         engine._get_entry_prices = lambda legs, d: {
-            f"{l.strike}_{l.option_type.value}": 100.0 for l in legs
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 200_000.0  # drains capital

@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
-from atlas.quant.strategy_spec import (
-    StrategySpec, LegSpec, StrategyFamily, OptionType, OrderType
-)
-from atlas.backtest.engine_adapter import AdaptiveBacktestEngine
 from atlas.backtest.data_adapter import create_backtest_adapter
-from atlas.backtest.validation import run_full_validation
 from atlas.backtest.engine import DEFAULT_COST_CONFIG
+from atlas.backtest.engine_adapter import AdaptiveBacktestEngine
+from atlas.backtest.validation import run_full_validation
 from atlas.quant.experiment_registry import get_registry
+from atlas.quant.strategy_spec import LegSpec, OptionType, OrderType, StrategyFamily, StrategySpec
 
 
 def create_test_bull_call_spread() -> StrategySpec:
@@ -76,7 +74,9 @@ def run_integration_test() -> bool:
     print(f"   Setup: {spec.setup}")
     print(f"   Legs: {len(spec.legs)}")
     for i, leg in enumerate(spec.legs):
-        print(f"     Leg {i+1}: {leg.action} {leg.option_type.value} expiry={leg.expiry} delta={leg.target_delta}")
+        print(
+            f"     Leg {i + 1}: {leg.action} {leg.option_type.value} expiry={leg.expiry} delta={leg.target_delta}"
+        )
 
     # 2. Create data adapter (mock mode)
     adapter = create_backtest_adapter(use_mock=True)
@@ -92,7 +92,7 @@ def run_integration_test() -> bool:
     print(f"   Run ID: {result.run_id}")
     print(f"   Data range: {result.data_start} to {result.data_end}")
     print(f"   Trades: {len(result.trades)}")
-    print(f"   Metrics:")
+    print("   Metrics:")
     for k, v in result.metrics.items():
         if isinstance(v, float):
             print(f"     {k}: {v:.4f}")
@@ -121,13 +121,16 @@ def run_integration_test() -> bool:
         config_hash="cost_config_v1",
         metrics=result.metrics,
         equity_curve=result.equity_curve,
-        trades=[{
-            "entry_date": t.entry_date.isoformat(),
-            "exit_date": t.exit_date.isoformat(),
-            "exit_reason": t.exit_reason,
-            "net_pnl": t.net_pnl,
-            "regime_tag": t.regime_tag,
-        } for t in result.trades],
+        trades=[
+            {
+                "entry_date": t.entry_date.isoformat(),
+                "exit_date": t.exit_date.isoformat(),
+                "exit_reason": t.exit_reason,
+                "net_pnl": t.net_pnl,
+                "regime_tag": t.regime_tag,
+            }
+            for t in result.trades
+        ],
         code_commit="test_commit",
     )
     print(f"   Run recorded: {run_id}")
@@ -152,37 +155,56 @@ def run_integration_test() -> bool:
     )
 
     print(f"   Gate R1 Passed: {validation_report.gate_r1_passed}")
-    print(f"   Gate R1 Details:")
-    for criterion, passed in validation_report.gate_r1_details.items():
-        status = "✓" if passed else "✗"
-        print(f"     {status} {criterion}: {passed}")
+    print("   Gate R1 Details:")
+    if validation_report.gate_r1_details:
+        for criterion, passed in validation_report.gate_r1_details.items():
+            status = "✓" if passed else "✗"
+            print(f"     {status} {criterion}: {passed}")
 
     # Update idea with validation results
     registry.update_idea_metrics(
         idea_id=idea_id,
         trials=registry_trial_count,
         metrics=result.metrics,
-        deflated_sharpe=validation_report.deflated_sharpe[0] if validation_report.deflated_sharpe else None,
+        deflated_sharpe=validation_report.deflated_sharpe[0]
+        if validation_report.deflated_sharpe
+        else None,
         pbo=validation_report.deflated_sharpe[1] if validation_report.deflated_sharpe else None,
         null_test={
-            "percentile": validation_report.null_test.null_percentile if validation_report.null_test else None,
-            "beats_null": validation_report.null_test.beats_null if validation_report.null_test else None,
-        } if validation_report.null_test else None,
+            "percentile": validation_report.null_test.null_percentile
+            if validation_report.null_test
+            else None,
+            "beats_null": validation_report.null_test.beats_null
+            if validation_report.null_test
+            else None,
+        }
+        if validation_report.null_test
+        else None,
         engine_cross_check={
-            "diff_pct": validation_report.cross_check.diff_pct if validation_report.cross_check else None,
-            "passed": validation_report.cross_check.passed if validation_report.cross_check else None,
-        } if validation_report.cross_check else None,
+            "diff_pct": validation_report.cross_check.diff_pct
+            if validation_report.cross_check
+            else None,
+            "passed": validation_report.cross_check.passed
+            if validation_report.cross_check
+            else None,
+        }
+        if validation_report.cross_check
+        else None,
         status="holdout_pending" if validation_report.gate_r1_passed else "rejected",
-        reason="Passed R1, awaiting holdout test" if validation_report.gate_r1_passed else "Failed R1 criteria",
+        reason="Passed R1, awaiting holdout test"
+        if validation_report.gate_r1_passed
+        else "Failed R1 criteria",
     )
-    print(f"   Idea updated with validation results")
+    print("   Idea updated with validation results")
 
     # 6. Test regime tagging
     print("\n5. Regime tagging per trade:")
-    regime_counts = {}
+    regime_counts: dict[str, int] = {}
     for trade in result.trades:
         regime_counts[trade.regime_tag] = regime_counts.get(trade.regime_tag, 0) + 1
-        print(f"   {trade.entry_date} -> {trade.exit_date}: {trade.regime_tag} (PnL: {trade.net_pnl:.0f})")
+        print(
+            f"   {trade.entry_date} -> {trade.exit_date}: {trade.regime_tag} (PnL: {trade.net_pnl:.0f})"
+        )
 
     print(f"\n   Regime distribution: {regime_counts}")
 
@@ -193,7 +215,9 @@ def run_integration_test() -> bool:
     for exp in expiries[:5]:
         print(f"     {exp}")
 
-    strikes = adapter.get_strikes_for_delta("NIFTY", date(2026, 1, 13), 0.40, "CE", date(2026, 1, 5))
+    strikes = adapter.get_strikes_for_delta(
+        "NIFTY", date(2026, 1, 13), 0.40, "CE", date(2026, 1, 5)
+    )
     print(f"   Strikes near 0.40 delta CE: {strikes}")
 
     lot_size = adapter.get_lot_size("NIFTY", date(2026, 1, 15))
@@ -211,8 +235,16 @@ def run_integration_test() -> bool:
     print(f"Max drawdown: {result.metrics.get('max_drawdown', 0):.2%}")
     print(f"Win rate: {result.metrics.get('win_rate', 0):.2%}")
     print(f"Sharpe: {result.metrics.get('sharpe', 0):.2f}")
-    print(f"Deflated Sharpe: {validation_report.deflated_sharpe[0]:.2f}" if validation_report.deflated_sharpe else "Deflated Sharpe: N/A")
-    print(f"PBO: {validation_report.deflated_sharpe[1]:.4f}" if validation_report.deflated_sharpe else "PBO: N/A")
+    print(
+        f"Deflated Sharpe: {validation_report.deflated_sharpe[0]:.2f}"
+        if validation_report.deflated_sharpe
+        else "Deflated Sharpe: N/A"
+    )
+    print(
+        f"PBO: {validation_report.deflated_sharpe[1]:.4f}"
+        if validation_report.deflated_sharpe
+        else "PBO: N/A"
+    )
     print(f"Gate R1: {'PASSED' if validation_report.gate_r1_passed else 'FAILED'}")
     print(f"Idea ID: {idea_id}")
     print("=" * 60)

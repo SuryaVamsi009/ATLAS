@@ -12,9 +12,9 @@ from datetime import date
 import pytest
 
 from atlas.quant.cost_model import (
+    DOUBLE_COST_THRESHOLD_PCT,
     CostModel,
     CostResult,
-    DOUBLE_COST_THRESHOLD_PCT,
     calculate_costs,
     double_cost_check,
 )
@@ -96,8 +96,7 @@ class TestBidAskModel:
     def test_spread_bps_computed(self):
         model = CostModel()
         bid, ask = 99.0, 101.0  # mid = 100, spread = 2 pts = 200 bps
-        result = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE,
-                                 bid=bid, ask=ask)
+        result = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, bid=bid, ask=ask)
         assert result.bid == bid
         assert result.ask == ask
         assert result.spread_bps == pytest.approx((ask - bid) / ((bid + ask) / 2) * 10000.0)
@@ -106,32 +105,36 @@ class TestBidAskModel:
         model = CostModel()
         base = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE)
         bid, ask = 90.0, 110.0  # BUY slippage priced off bid (90 < premium 100)
-        result = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE,
-                                 bid=bid, ask=ask)
+        result = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, bid=bid, ask=ask)
         assert result.slippage < base.slippage
-        assert result.slippage == pytest.approx(bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY)
+        assert result.slippage == pytest.approx(
+            bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
+        )
 
     def test_sell_uses_ask_for_slippage(self):
         model = CostModel()
         base = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE)
         bid, ask = 90.0, 110.0  # SELL slippage priced off ask (110 > premium 100)
-        result = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE,
-                                 bid=bid, ask=ask)
+        result = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, bid=bid, ask=ask)
         assert result.slippage > base.slippage
-        assert result.slippage == pytest.approx(ask * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY)
+        assert result.slippage == pytest.approx(
+            ask * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
+        )
 
     def test_notional_still_uses_premium(self):
         model = CostModel()
-        result = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE,
-                                 bid=99.0, ask=101.0)
+        result = model.calculate(
+            "BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, bid=99.0, ask=101.0
+        )
         assert result.notional == pytest.approx(PREMIUM * LOT_SIZE * QUANTITY)
 
 
 class TestSTTPremiumVsExercise:
     def test_premium_mode_stt_on_premium(self):
         model = CostModel()
-        result = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE,
-                                 stt_mode="premium")
+        result = model.calculate(
+            "SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, stt_mode="premium"
+        )
         assert result.stt_on_premium == pytest.approx(base_expected("SELL")["stt"])
         assert result.stt_on_exercise == 0.0
         assert result.stt == result.stt_on_premium
@@ -139,8 +142,16 @@ class TestSTTPremiumVsExercise:
     def test_exercise_mode_stt_on_intrinsic_strike_based(self):
         model = CostModel()
         strike = 22000.0
-        result = model.calculate("BUY", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE,
-                                 stt_mode="exercise", is_exercise=True, strike=strike)
+        result = model.calculate(
+            "BUY",
+            QUANTITY,
+            PREMIUM,
+            LOT_SIZE,
+            TRADE_DATE,
+            stt_mode="exercise",
+            is_exercise=True,
+            strike=strike,
+        )
         expected_exercise_stt = strike * LOT_SIZE * QUANTITY * STT_RATE
         assert result.stt_on_exercise == pytest.approx(expected_exercise_stt)
         assert result.stt_on_premium == 0.0
@@ -149,8 +160,9 @@ class TestSTTPremiumVsExercise:
 
     def test_exercise_mode_without_strike_falls_back_to_premium(self):
         model = CostModel()
-        result = model.calculate("SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE,
-                                 stt_mode="exercise", is_exercise=True)
+        result = model.calculate(
+            "SELL", QUANTITY, PREMIUM, LOT_SIZE, TRADE_DATE, stt_mode="exercise", is_exercise=True
+        )
         # No strike -> cannot do strike-based STT; fall back to premium side.
         assert result.stt_on_premium == pytest.approx(base_expected("SELL")["stt"])
         assert result.stt_on_exercise == 0.0
@@ -201,11 +213,24 @@ class TestRoundTripLeggingSlippage:
         model = CostModel()
         leg1_bid, leg1_ask = 99.0, 101.0
         leg2_bid, leg2_ask = 119.0, 121.0
-        rt = model.calculate_round_trip("BUY", PREMIUM, 120.0, QUANTITY, LOT_SIZE, TRADE_DATE,
-                                        leg1_bid=leg1_bid, leg1_ask=leg1_ask,
-                                        leg2_bid=leg2_bid, leg2_ask=leg2_ask)
+        rt = model.calculate_round_trip(
+            "BUY",
+            PREMIUM,
+            120.0,
+            QUANTITY,
+            LOT_SIZE,
+            TRADE_DATE,
+            leg1_bid=leg1_bid,
+            leg1_ask=leg1_ask,
+            leg2_bid=leg2_bid,
+            leg2_ask=leg2_ask,
+        )
         assert rt["entry"].bid == leg1_bid and rt["entry"].ask == leg1_ask
         assert rt["exit"].bid == leg2_bid and rt["exit"].ask == leg2_ask
         # Entry BUY slippage off leg1 bid (99), exit SELL slippage off leg2 ask (121).
-        assert rt["entry"].slippage == pytest.approx(leg1_bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY)
-        assert rt["exit"].slippage == pytest.approx(leg2_ask * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY)
+        assert rt["entry"].slippage == pytest.approx(
+            leg1_bid * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
+        )
+        assert rt["exit"].slippage == pytest.approx(
+            leg2_ask * LOT_SIZE * (SLIPPAGE_BPS / 10000.0) * QUANTITY
+        )

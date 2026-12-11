@@ -14,18 +14,17 @@ Every backtest records: code commit, data snapshot id, config, random seeds
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
-import hashlib
 from contextlib import contextmanager
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 from uuid import uuid4
 
-from atlas.quant.strategy_spec import StrategySpec, LegSpec
-
+from atlas.quant.strategy_spec import StrategySpec
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -190,6 +189,7 @@ CREATE INDEX IF NOT EXISTS idx_pnl_curve_run_id ON pnl_curve(run_id);
 @dataclass
 class IdeaRecord:
     """Single idea registry entry."""
+
     idea_id: str
     name: str
     spec_hash: str
@@ -202,29 +202,30 @@ class IdeaRecord:
     data_end: str
     era_rules: str
     trials: int = 0
-    net_expectancy: Optional[float] = None
-    profit_factor: Optional[float] = None
-    max_drawdown: Optional[float] = None
-    win_rate: Optional[float] = None
-    sharpe: Optional[float] = None
-    deflated_sharpe: Optional[float] = None
-    pbo: Optional[float] = None
-    null_test_pct: Optional[float] = None
-    null_test_beats: Optional[float] = None
-    engine_cross_check_pct: Optional[float] = None
-    engine_cross_check_passed: Optional[float] = None
+    net_expectancy: float | None = None
+    profit_factor: float | None = None
+    max_drawdown: float | None = None
+    win_rate: float | None = None
+    sharpe: float | None = None
+    deflated_sharpe: float | None = None
+    pbo: float | None = None
+    null_test_pct: float | None = None
+    null_test_beats: float | None = None
+    engine_cross_check_pct: float | None = None
+    engine_cross_check_passed: float | None = None
     status: str = "pending"
-    reason: Optional[str] = None
-    code_commit: Optional[str] = None
-    data_snapshot_id: Optional[str] = None
-    config_hash: Optional[str] = None
-    random_seed: Optional[int] = None
-    updated_at: Optional[str] = None
+    reason: str | None = None
+    code_commit: str | None = None
+    data_snapshot_id: str | None = None
+    config_hash: str | None = None
+    random_seed: int | None = None
+    updated_at: str | None = None
 
 
 @dataclass
 class RunRecord:
     """Single backtest run entry."""
+
     run_id: str
     idea_id: str
     spec_version: int
@@ -232,23 +233,24 @@ class RunRecord:
     data_end: str
     config_hash: str
     metrics_json: str
-    equity_curve_json: Optional[str] = None
-    trades_json: Optional[str] = None
+    equity_curve_json: str | None = None
+    trades_json: str | None = None
     timestamp: str = ""
-    code_commit: Optional[str] = None
-    data_snapshot_id: Optional[str] = None
-    random_seed: Optional[int] = None
+    code_commit: str | None = None
+    data_snapshot_id: str | None = None
+    random_seed: int | None = None
 
 
 @dataclass
 class DecisionRecord:
     """Promotion/rejection decision."""
+
     decision_id: str
     idea_id: str
     action: str
     reason: str
-    gate: Optional[str] = None
-    metrics_json: Optional[str] = None
+    gate: str | None = None
+    metrics_json: str | None = None
     timestamp: str = ""
     decided_by: str = ""
 
@@ -296,10 +298,10 @@ class ExperimentRegistry:
         data_end: date,
         era_rules: list[str],
         created_by: str = "system",
-        code_commit: Optional[str] = None,
-        data_snapshot_id: Optional[str] = None,
-        config_hash: Optional[str] = None,
-        random_seed: Optional[int] = None,
+        code_commit: str | None = None,
+        data_snapshot_id: str | None = None,
+        config_hash: str | None = None,
+        random_seed: int | None = None,
     ) -> str:
         """Register a new strategy idea. Returns idea_id."""
         idea_id = uuid4().hex[:12]
@@ -328,21 +330,37 @@ class ExperimentRegistry:
         )
 
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO ideas (idea_id, name, spec_hash, spec_json, family, version,
                                    created_at, created_by, data_start, data_end, era_rules,
                                    trials, code_commit, data_snapshot_id, config_hash, random_seed, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                record.idea_id, record.name, record.spec_hash, record.spec_json, record.family,
-                record.version, record.created_at, record.created_by, record.data_start,
-                record.data_end, record.era_rules, record.trials, record.code_commit,
-                record.data_snapshot_id, record.config_hash, record.random_seed, record.updated_at
-            ))
+            """,
+                (
+                    record.idea_id,
+                    record.name,
+                    record.spec_hash,
+                    record.spec_json,
+                    record.family,
+                    record.version,
+                    record.created_at,
+                    record.created_by,
+                    record.data_start,
+                    record.data_end,
+                    record.era_rules,
+                    record.trials,
+                    record.code_commit,
+                    record.data_snapshot_id,
+                    record.config_hash,
+                    record.random_seed,
+                    record.updated_at,
+                ),
+            )
 
         return idea_id
 
-    def get_idea(self, idea_id: str) -> Optional[IdeaRecord]:
+    def get_idea(self, idea_id: str) -> IdeaRecord | None:
         """Get idea by ID."""
         with self._conn() as conn:
             row = conn.execute("SELECT * FROM ideas WHERE idea_id = ?", (idea_id,)).fetchone()
@@ -350,7 +368,7 @@ class ExperimentRegistry:
                 return IdeaRecord(**dict(row))
             return None
 
-    def get_idea_by_spec_hash(self, spec_hash: str) -> Optional[IdeaRecord]:
+    def get_idea_by_spec_hash(self, spec_hash: str) -> IdeaRecord | None:
         """Get idea by spec hash (for deduplication)."""
         with self._conn() as conn:
             row = conn.execute("SELECT * FROM ideas WHERE spec_hash = ?", (spec_hash,)).fetchone()
@@ -363,12 +381,12 @@ class ExperimentRegistry:
         idea_id: str,
         trials: int,
         metrics: dict[str, Any],
-        deflated_sharpe: Optional[float] = None,
-        pbo: Optional[float] = None,
-        null_test: Optional[dict] = None,
-        engine_cross_check: Optional[dict] = None,
-        status: Optional[str] = None,
-        reason: Optional[str] = None,
+        deflated_sharpe: float | None = None,
+        pbo: float | None = None,
+        null_test: dict | None = None,
+        engine_cross_check: dict | None = None,
+        status: str | None = None,
+        reason: str | None = None,
     ) -> None:
         """Update idea with latest metrics."""
         now = datetime.now().isoformat()
@@ -378,17 +396,24 @@ class ExperimentRegistry:
             params = [trials, now]
 
             if metrics:
-                updates.extend([
-                    "net_expectancy = ?", "profit_factor = ?", "max_drawdown = ?",
-                    "win_rate = ?", "sharpe = ?"
-                ])
-                params.extend([
-                    metrics.get("net_expectancy"),
-                    metrics.get("profit_factor"),
-                    metrics.get("max_drawdown"),
-                    metrics.get("win_rate"),
-                    metrics.get("sharpe"),
-                ])
+                updates.extend(
+                    [
+                        "net_expectancy = ?",
+                        "profit_factor = ?",
+                        "max_drawdown = ?",
+                        "win_rate = ?",
+                        "sharpe = ?",
+                    ]
+                )
+                params.extend(
+                    [
+                        metrics.get("net_expectancy"),
+                        metrics.get("profit_factor"),
+                        metrics.get("max_drawdown"),
+                        metrics.get("win_rate"),
+                        metrics.get("sharpe"),
+                    ]
+                )
 
             if deflated_sharpe is not None:
                 updates.append("deflated_sharpe = ?")
@@ -401,7 +426,9 @@ class ExperimentRegistry:
                 params.extend([null_test.get("percentile"), null_test.get("beats_null")])
             if engine_cross_check:
                 updates.extend(["engine_cross_check_pct = ?", "engine_cross_check_passed = ?"])
-                params.extend([engine_cross_check.get("diff_pct"), engine_cross_check.get("passed")])
+                params.extend(
+                    [engine_cross_check.get("diff_pct"), engine_cross_check.get("passed")]
+                )
             if status:
                 updates.append("status = ?")
                 params.append(status)
@@ -414,13 +441,13 @@ class ExperimentRegistry:
 
     def list_ideas(
         self,
-        status: Optional[str] = None,
-        family: Optional[str] = None,
+        status: str | None = None,
+        family: str | None = None,
         limit: int = 100,
     ) -> list[IdeaRecord]:
         """List ideas with optional filters."""
         query = "SELECT * FROM ideas WHERE 1=1"
-        params = []
+        params: list[str | int] = []
 
         if status:
             query += " AND status = ?"
@@ -448,11 +475,11 @@ class ExperimentRegistry:
         data_end: date,
         config_hash: str,
         metrics: dict[str, Any],
-        equity_curve: Optional[list[tuple[date, float]]] = None,
-        trades: Optional[list[dict]] = None,
-        code_commit: Optional[str] = None,
-        data_snapshot_id: Optional[str] = None,
-        random_seed: Optional[int] = None,
+        equity_curve: list[tuple[date, float]] | None = None,
+        trades: list[dict] | None = None,
+        code_commit: str | None = None,
+        data_snapshot_id: str | None = None,
+        random_seed: int | None = None,
     ) -> str:
         """Record a backtest run."""
         run_id = uuid4().hex[:12]
@@ -466,7 +493,11 @@ class ExperimentRegistry:
             data_end=data_end.isoformat(),
             config_hash=config_hash,
             metrics_json=json.dumps(metrics),
-            equity_curve_json=json.dumps([(d.isoformat() if hasattr(d, 'isoformat') else str(d), v) for d, v in equity_curve]) if equity_curve else None,
+            equity_curve_json=json.dumps(
+                [(d.isoformat() if hasattr(d, "isoformat") else str(d), v) for d, v in equity_curve]
+            )
+            if equity_curve
+            else None,
             trades_json=json.dumps(trades) if trades else None,
             timestamp=now,
             code_commit=code_commit,
@@ -475,24 +506,38 @@ class ExperimentRegistry:
         )
 
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO runs (run_id, idea_id, spec_version, data_start, data_end,
                                   config_hash, metrics_json, equity_curve_json, trades_json,
                                   timestamp, code_commit, data_snapshot_id, random_seed)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                record.run_id, record.idea_id, record.spec_version, record.data_start,
-                record.data_end, record.config_hash, record.metrics_json,
-                record.equity_curve_json, record.trades_json, record.timestamp,
-                record.code_commit, record.data_snapshot_id, record.random_seed
-            ))
+            """,
+                (
+                    record.run_id,
+                    record.idea_id,
+                    record.spec_version,
+                    record.data_start,
+                    record.data_end,
+                    record.config_hash,
+                    record.metrics_json,
+                    record.equity_curve_json,
+                    record.trades_json,
+                    record.timestamp,
+                    record.code_commit,
+                    record.data_snapshot_id,
+                    record.random_seed,
+                ),
+            )
 
         return run_id
 
     def get_runs(self, idea_id: str) -> list[RunRecord]:
         """Get all runs for an idea."""
         with self._conn() as conn:
-            rows = conn.execute("SELECT * FROM runs WHERE idea_id = ? ORDER BY timestamp DESC", (idea_id,)).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM runs WHERE idea_id = ? ORDER BY timestamp DESC", (idea_id,)
+            ).fetchall()
             return [RunRecord(**dict(row)) for row in rows]
 
     # -----------------------------------------------------------------------
@@ -504,8 +549,8 @@ class ExperimentRegistry:
         idea_id: str,
         action: str,
         reason: str,
-        gate: Optional[str] = None,
-        metrics: Optional[dict] = None,
+        gate: str | None = None,
+        metrics: dict | None = None,
         decided_by: str = "system",
     ) -> str:
         """Record a promotion/rejection decision."""
@@ -524,21 +569,32 @@ class ExperimentRegistry:
         )
 
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO decisions (decision_id, idea_id, action, reason, gate,
                                        metrics_json, timestamp, decided_by)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                record.decision_id, record.idea_id, record.action, record.reason,
-                record.gate, record.metrics_json, record.timestamp, record.decided_by
-            ))
+            """,
+                (
+                    record.decision_id,
+                    record.idea_id,
+                    record.action,
+                    record.reason,
+                    record.gate,
+                    record.metrics_json,
+                    record.timestamp,
+                    record.decided_by,
+                ),
+            )
 
         return decision_id
 
     def get_decisions(self, idea_id: str) -> list[DecisionRecord]:
         """Get all decisions for an idea."""
         with self._conn() as conn:
-            rows = conn.execute("SELECT * FROM decisions WHERE idea_id = ? ORDER BY timestamp", (idea_id,)).fetchall()
+            rows = conn.execute(
+                "SELECT * FROM decisions WHERE idea_id = ? ORDER BY timestamp", (idea_id,)
+            ).fetchall()
             return [DecisionRecord(**dict(row)) for row in rows]
 
     # -----------------------------------------------------------------------
@@ -559,7 +615,7 @@ class ExperimentRegistry:
         action: str,
         quantity: int,
         order_type: str,
-        price: Optional[float] = None,
+        price: float | None = None,
         status: str = "pending",
     ) -> str:
         """Record a simulated order."""
@@ -567,16 +623,32 @@ class ExperimentRegistry:
         now = datetime.now().isoformat()
 
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO orders (order_id, run_id, idea_id, spec_name, spec_version,
                                     leg_index, symbol, option_type, strike, expiry, action,
                                     quantity, order_type, price, status, timestamp)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                order_id, run_id, idea_id, spec_name, spec_version, leg_index,
-                symbol, option_type, strike, expiry.isoformat(), action,
-                quantity, order_type, price, status, now
-            ))
+            """,
+                (
+                    order_id,
+                    run_id,
+                    idea_id,
+                    spec_name,
+                    spec_version,
+                    leg_index,
+                    symbol,
+                    option_type,
+                    strike,
+                    expiry.isoformat(),
+                    action,
+                    quantity,
+                    order_type,
+                    price,
+                    status,
+                    now,
+                ),
+            )
 
         return order_id
 
@@ -586,22 +658,31 @@ class ExperimentRegistry:
         run_id: str,
         price: float,
         quantity: int,
-        slippage_bps: Optional[float] = None,
-        costs: Optional[dict] = None,
+        slippage_bps: float | None = None,
+        costs: dict | None = None,
     ) -> str:
         """Record a simulated fill."""
         fill_id = uuid4().hex[:12]
         now = datetime.now().isoformat()
 
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO fills (fill_id, order_id, run_id, price, quantity,
                                    timestamp, slippage_bps, costs_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                fill_id, order_id, run_id, price, quantity, now,
-                slippage_bps, json.dumps(costs) if costs else None
-            ))
+            """,
+                (
+                    fill_id,
+                    order_id,
+                    run_id,
+                    price,
+                    quantity,
+                    now,
+                    slippage_bps,
+                    json.dumps(costs) if costs else None,
+                ),
+            )
 
         return fill_id
 
@@ -614,29 +695,41 @@ class ExperimentRegistry:
         entry_date: date,
         legs: list[dict],
         net_debit: float,
-        max_profit: Optional[float] = None,
-        max_loss: Optional[float] = None,
-        stop_price: Optional[float] = None,
-        target_price: Optional[float] = None,
-        time_exit_date: Optional[date] = None,
-        regime_tag: Optional[str] = None,
+        max_profit: float | None = None,
+        max_loss: float | None = None,
+        stop_price: float | None = None,
+        target_price: float | None = None,
+        time_exit_date: date | None = None,
+        regime_tag: str | None = None,
     ) -> str:
         """Record a position (open)."""
         position_id = uuid4().hex[:12]
 
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO positions (position_id, run_id, idea_id, spec_name, spec_version,
                                        entry_date, legs_json, net_debit, max_profit, max_loss,
                                        stop_price, target_price, time_exit_date, regime_tag, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')
-            """, (
-                position_id, run_id, idea_id, spec_name, spec_version,
-                entry_date.isoformat(), json.dumps(legs), net_debit,
-                max_profit, max_loss, stop_price, target_price,
-                time_exit_date.isoformat() if time_exit_date else None,
-                regime_tag
-            ))
+            """,
+                (
+                    position_id,
+                    run_id,
+                    idea_id,
+                    spec_name,
+                    spec_version,
+                    entry_date.isoformat(),
+                    json.dumps(legs),
+                    net_debit,
+                    max_profit,
+                    max_loss,
+                    stop_price,
+                    target_price,
+                    time_exit_date.isoformat() if time_exit_date else None,
+                    regime_tag,
+                ),
+            )
 
         return position_id
 
@@ -653,24 +746,38 @@ class ExperimentRegistry:
     ) -> None:
         """Close a position."""
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 UPDATE positions
                 SET exit_date = ?, status = ?, net_pnl = ?, gross_pnl = ?,
                     total_costs = ?, total_slippage = ?, days_held = ?
                 WHERE position_id = ?
-            """, (
-                exit_date.isoformat(), status, net_pnl, gross_pnl,
-                total_costs, total_slippage, days_held, position_id
-            ))
+            """,
+                (
+                    exit_date.isoformat(),
+                    status,
+                    net_pnl,
+                    gross_pnl,
+                    total_costs,
+                    total_slippage,
+                    days_held,
+                    position_id,
+                ),
+            )
 
-    def record_pnl(self, run_id: str, date_: date, equity: float, drawdown: Optional[float] = None) -> None:
+    def record_pnl(
+        self, run_id: str, date_: date, equity: float, drawdown: float | None = None
+    ) -> None:
         """Record daily PnL point."""
         pnl_id = uuid4().hex[:12]
         with self._conn() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT INTO pnl_curve (pnl_id, run_id, date, equity, drawdown)
                 VALUES (?, ?, ?, ?, ?)
-            """, (pnl_id, run_id, date_.isoformat(), equity, drawdown))
+            """,
+                (pnl_id, run_id, date_.isoformat(), equity, drawdown),
+            )
 
     # -----------------------------------------------------------------------
     # Utility
@@ -682,7 +789,7 @@ class ExperimentRegistry:
             row = conn.execute("SELECT COALESCE(SUM(trials), 0) FROM ideas").fetchone()
             return row[0] if row else 0
 
-    def get_spec(self, idea_id: str) -> Optional[StrategySpec]:
+    def get_spec(self, idea_id: str) -> StrategySpec | None:
         """Reconstruct StrategySpec from registry."""
         idea = self.get_idea(idea_id)
         if not idea:
@@ -731,6 +838,7 @@ if __name__ == "__main__":
     print(f"Registered idea: {idea_id}")
 
     idea = registry.get_idea(idea_id)
+    assert idea is not None
     print(f"Retrieved: {idea.name} v{idea.version}, hash={idea.spec_hash}")
 
     # Record a run
@@ -740,7 +848,13 @@ if __name__ == "__main__":
         data_start=date(2026, 1, 1),
         data_end=date(2026, 1, 31),
         config_hash="config123",
-        metrics={"net_expectancy": 1500, "profit_factor": 1.5, "max_drawdown": 0.08, "win_rate": 0.55, "sharpe": 1.2},
+        metrics={
+            "net_expectancy": 1500,
+            "profit_factor": 1.5,
+            "max_drawdown": 0.08,
+            "win_rate": 0.55,
+            "sharpe": 1.2,
+        },
         equity_curve=[(date(2026, 1, 1), 1000000), (date(2026, 1, 31), 1045000)],
         trades=[{"entry": "2026-01-05", "exit": "2026-01-10", "pnl": 2500}],
     )

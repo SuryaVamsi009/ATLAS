@@ -9,16 +9,11 @@ Covers the additive regime filter on the Strategy base class:
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from atlas.quant.strategies import (
     DebitSpreadStrategy,
     Direction,
-    Horizon,
     ORBStrategy,
-    Signal,
-    Strategy,
-    VWAPReversionStrategy,
 )
 
 
@@ -28,7 +23,6 @@ def _orb_long_bars() -> list:
     First 15 bars define the opening range (high 101, low 99).
     The last bar breaks above the OR high with elevated volume.
     """
-    import numpy as np
 
     rng = np.random.default_rng(7)
     base_time = pd.Timestamp("2026-11-01 09:15", tz="Asia/Kolkata").timestamp() * 1000

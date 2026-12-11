@@ -8,11 +8,8 @@ from __future__ import annotations
 import json
 import warnings
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Optional
-
-import pandas as pd
 
 warnings.filterwarnings("ignore", category=FutureWarning)
 
@@ -20,6 +17,7 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 @dataclass
 class ContractSpec:
     """Contract specification with effective date range."""
+
     symbol: str
     exchange: str
     instrument_type: str  # FUTSTK, FUTIDX, OPTSTK, OPTIDX
@@ -42,6 +40,7 @@ class ContractSpec:
 @dataclass
 class ChargeConfig:
     """Charge configuration with effective date."""
+
     as_of: date
     source: str
     brokerage_per_lot: float = 20.0
@@ -56,6 +55,7 @@ class ChargeConfig:
 @dataclass
 class Holiday:
     """Trading holiday."""
+
     date: date
     name: str
     type: str  # "trading", "settlement"
@@ -228,11 +228,36 @@ class ReferenceDataManager:
         # Events calendar (Budget, RBI policy, major earnings)
         self._events = [
             {"date": date(2026, 2, 1), "name": "Union Budget", "type": "budget", "impact": "high"},
-            {"date": date(2026, 4, 1), "name": "RBI Monetary Policy", "type": "rbi_policy", "impact": "high"},
-            {"date": date(2026, 6, 1), "name": "RBI Monetary Policy", "type": "rbi_policy", "impact": "high"},
-            {"date": date(2026, 8, 1), "name": "RBI Monetary Policy", "type": "rbi_policy", "impact": "high"},
-            {"date": date(2026, 10, 1), "name": "RBI Monetary Policy", "type": "rbi_policy", "impact": "high"},
-            {"date": date(2026, 12, 1), "name": "RBI Monetary Policy", "type": "rbi_policy", "impact": "high"},
+            {
+                "date": date(2026, 4, 1),
+                "name": "RBI Monetary Policy",
+                "type": "rbi_policy",
+                "impact": "high",
+            },
+            {
+                "date": date(2026, 6, 1),
+                "name": "RBI Monetary Policy",
+                "type": "rbi_policy",
+                "impact": "high",
+            },
+            {
+                "date": date(2026, 8, 1),
+                "name": "RBI Monetary Policy",
+                "type": "rbi_policy",
+                "impact": "high",
+            },
+            {
+                "date": date(2026, 10, 1),
+                "name": "RBI Monetary Policy",
+                "type": "rbi_policy",
+                "impact": "high",
+            },
+            {
+                "date": date(2026, 12, 1),
+                "name": "RBI Monetary Policy",
+                "type": "rbi_policy",
+                "impact": "high",
+            },
         ]
 
     # --- Contract Master ---
@@ -394,7 +419,9 @@ class ReferenceDataManager:
             expiry -= timedelta(days=1)
         return expiry
 
-    def get_expiries(self, underlying: str, from_date: date, to_date: Optional[date] = None) -> list[date]:
+    def get_expiries(
+        self, underlying: str, from_date: date, to_date: date | None = None
+    ) -> list[date]:
         """Get list of weekly expiries in date range for underlying."""
         to_date = to_date or (from_date + timedelta(days=90))
         expiries = []
@@ -415,40 +442,46 @@ class ReferenceDataManager:
         # Save contracts
         contracts_data = []
         for c in self._contracts:
-            contracts_data.append({
-                "symbol": c.symbol,
-                "exchange": c.exchange,
-                "instrument_type": c.instrument_type,
-                "lot_size": c.lot_size,
-                "tick_size": c.tick_size,
-                "expiry_day": c.expiry_day,
-                "underlying": c.underlying,
-                "strike_interval": c.strike_interval,
-                "effective_from": c.effective_from.isoformat(),
-                "effective_to": c.effective_to.isoformat() if c.effective_to else None,
-            })
+            contracts_data.append(
+                {
+                    "symbol": c.symbol,
+                    "exchange": c.exchange,
+                    "instrument_type": c.instrument_type,
+                    "lot_size": c.lot_size,
+                    "tick_size": c.tick_size,
+                    "expiry_day": c.expiry_day,
+                    "underlying": c.underlying,
+                    "strike_interval": c.strike_interval,
+                    "effective_from": c.effective_from.isoformat(),
+                    "effective_to": c.effective_to.isoformat() if c.effective_to else None,
+                }
+            )
         with open(self.data_dir / "contracts.json", "w") as f:
             json.dump(contracts_data, f, indent=2)
 
         # Save charges
         charges_data = []
-        for c in self._charges:
-            charges_data.append({
-                "as_of": c.as_of.isoformat(),
-                "source": c.source,
-                "brokerage_per_lot": c.brokerage_per_lot,
-                "stt_rate": c.stt_rate,
-                "exchange_charge_rate": c.exchange_charge_rate,
-                "sebi_rate": c.sebi_rate,
-                "stamp_duty_rate": c.stamp_duty_rate,
-                "gst_rate": c.gst_rate,
-                "slippage_bps_per_side": c.slippage_bps_per_side,
-            })
+        for charge in self._charges:
+            charges_data.append(
+                {
+                    "as_of": charge.as_of.isoformat(),
+                    "source": charge.source,
+                    "brokerage_per_lot": charge.brokerage_per_lot,
+                    "stt_rate": charge.stt_rate,
+                    "exchange_charge_rate": charge.exchange_charge_rate,
+                    "sebi_rate": charge.sebi_rate,
+                    "stamp_duty_rate": charge.stamp_duty_rate,
+                    "gst_rate": charge.gst_rate,
+                    "slippage_bps_per_side": charge.slippage_bps_per_side,
+                }
+            )
         with open(self.data_dir / "charges.json", "w") as f:
             json.dump(charges_data, f, indent=2)
 
         # Save holidays
-        holidays_data = [{"date": h.date.isoformat(), "name": h.name, "type": h.type} for h in self._holidays]
+        holidays_data = [
+            {"date": h.date.isoformat(), "name": h.name, "type": h.type} for h in self._holidays
+        ]
         with open(self.data_dir / "holidays.json", "w") as f:
             json.dump(holidays_data, f, indent=2)
 
@@ -469,18 +502,22 @@ class ReferenceDataManager:
                 data = json.load(f)
             self._contracts = []
             for c in data:
-                self._contracts.append(ContractSpec(
-                    symbol=c["symbol"],
-                    exchange=c["exchange"],
-                    instrument_type=c["instrument_type"],
-                    lot_size=c["lot_size"],
-                    tick_size=c["tick_size"],
-                    expiry_day=c["expiry_day"],
-                    underlying=c.get("underlying"),
-                    strike_interval=c.get("strike_interval"),
-                    effective_from=date.fromisoformat(c["effective_from"]),
-                    effective_to=date.fromisoformat(c["effective_to"]) if c.get("effective_to") else None,
-                ))
+                self._contracts.append(
+                    ContractSpec(
+                        symbol=c["symbol"],
+                        exchange=c["exchange"],
+                        instrument_type=c["instrument_type"],
+                        lot_size=c["lot_size"],
+                        tick_size=c["tick_size"],
+                        expiry_day=c["expiry_day"],
+                        underlying=c.get("underlying"),
+                        strike_interval=c.get("strike_interval"),
+                        effective_from=date.fromisoformat(c["effective_from"]),
+                        effective_to=date.fromisoformat(c["effective_to"])
+                        if c.get("effective_to")
+                        else None,
+                    )
+                )
 
         # Load charges
         charges_file = self.data_dir / "charges.json"
@@ -489,24 +526,28 @@ class ReferenceDataManager:
                 data = json.load(f)
             self._charges = []
             for c in data:
-                self._charges.append(ChargeConfig(
-                    as_of=date.fromisoformat(c["as_of"]),
-                    source=c["source"],
-                    brokerage_per_lot=c["brokerage_per_lot"],
-                    stt_rate=c["stt_rate"],
-                    exchange_charge_rate=c["exchange_charge_rate"],
-                    sebi_rate=c["sebi_rate"],
-                    stamp_duty_rate=c["stamp_duty_rate"],
-                    gst_rate=c["gst_rate"],
-                    slippage_bps_per_side=c["slippage_bps_per_side"],
-                ))
+                self._charges.append(
+                    ChargeConfig(
+                        as_of=date.fromisoformat(c["as_of"]),
+                        source=c["source"],
+                        brokerage_per_lot=c["brokerage_per_lot"],
+                        stt_rate=c["stt_rate"],
+                        exchange_charge_rate=c["exchange_charge_rate"],
+                        sebi_rate=c["sebi_rate"],
+                        stamp_duty_rate=c["stamp_duty_rate"],
+                        gst_rate=c["gst_rate"],
+                        slippage_bps_per_side=c["slippage_bps_per_side"],
+                    )
+                )
 
         # Load holidays
         holidays_file = self.data_dir / "holidays.json"
         if holidays_file.exists():
             with open(holidays_file) as f:
                 data = json.load(f)
-            self._holidays = [Holiday(date.fromisoformat(h["date"]), h["name"], h["type"]) for h in data]
+            self._holidays = [
+                Holiday(date.fromisoformat(h["date"]), h["name"], h["type"]) for h in data
+            ]
 
         # Load events
         events_file = self.data_dir / "events.json"
@@ -546,7 +587,9 @@ if __name__ == "__main__":
     # Quick test
     manager = get_reference_manager()
 
-    print("NIFTY lot size (2026-11-28):", manager.get_lot_size("NIFTY", "OPTIDX", date(2026, 11, 28)))
+    print(
+        "NIFTY lot size (2026-11-28):", manager.get_lot_size("NIFTY", "OPTIDX", date(2026, 11, 28))
+    )
     print("NIFTY lot size (2025-6-15):", manager.get_lot_size("NIFTY", "OPTIDX", date(2025, 6, 15)))
     print("NIFTY lot size (2024-1-1):", manager.get_lot_size("NIFTY", "OPTIDX", date(2024, 1, 1)))
 

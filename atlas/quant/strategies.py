@@ -284,7 +284,7 @@ class ORBStrategy(Strategy):
 
             # Conviction based on volume and breakout strength
             breakout_strength = (current_high - or_high) / or_high
-            volume_score = min(volume_ratio / 2.0, 1.0)
+            volume_score = min(float(volume_ratio) / 2.0, 1.0)
             conviction = float(min(0.5 + 0.3 * breakout_strength * 100 + 0.2 * volume_score, 0.95))
 
             if conviction >= self.min_conviction:
@@ -312,7 +312,7 @@ class ORBStrategy(Strategy):
             target_price = entry_price - (stop_distance * self.risk_reward)
 
             breakdown_strength = (or_low - current_low) / or_low
-            volume_score = min(volume_ratio / 2.0, 1.0)
+            volume_score = min(float(volume_ratio) / 2.0, 1.0)
             conviction = float(min(0.5 + 0.3 * breakdown_strength * 100 + 0.2 * volume_score, 0.95))
 
             if conviction >= self.min_conviction:
@@ -697,38 +697,6 @@ class GapFadeStrategy(Strategy):
 
 
 # ---------------------------------------------------------------------------
-# Strategy Registry
-# ---------------------------------------------------------------------------
-
-STRATEGY_REGISTRY: dict[str, type[Strategy]] = {
-    "orb": ORBStrategy,
-    "vwap_reversion": VWAPReversionStrategy,
-    "gap_fade": GapFadeStrategy,
-}
-
-
-def get_strategy(name: str, **kwargs) -> Strategy:
-    """Get strategy instance by name.
-
-    Args:
-        name: Strategy name ("orb", "vwap_reversion", "gap_fade")
-        **kwargs: Strategy parameters
-
-    Returns:
-        Strategy instance
-    """
-    if name not in STRATEGY_REGISTRY:
-        raise ValueError(f"Unknown strategy: {name}. Available: {list(STRATEGY_REGISTRY.keys())}")
-
-    return STRATEGY_REGISTRY[name](**kwargs)
-
-
-def list_strategies() -> list[str]:
-    """List available strategy names."""
-    return list(STRATEGY_REGISTRY.keys())
-
-
-# ---------------------------------------------------------------------------
 # Debit Spread Strategy (Playbook §6.2 - first family to test)
 # ---------------------------------------------------------------------------
 
@@ -744,14 +712,15 @@ class DebitSpreadStrategy(Strategy):
 
     def __init__(
         self,
-        spec: 'StrategySpec | None' = None,
+        spec: StrategySpec | None = None,
         min_conviction: float = 0.6,
         regime_filter: bool = False,
         allowed_regime_trends: tuple = ("up", "chop"),
         allowed_regime_vols: tuple = ("low", "med"),
         regime_tag: str | None = None,
     ):
-        from atlas.quant.strategy_spec import StrategySpec, create_example_bull_call_spread
+        from atlas.quant.strategy_spec import create_example_bull_call_spread
+
         if spec is None:
             spec = create_example_bull_call_spread()
         super().__init__(

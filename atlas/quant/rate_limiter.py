@@ -8,15 +8,15 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass
 class RateLimitConfig:
     """Token-bucket configuration."""
-    max_tokens: int          # Maximum bucket size
-    refill_rate: float       # Tokens added per second
-    initial_tokens: Optional[int] = None  # Start with this many (default: max_tokens)
+
+    max_tokens: int  # Maximum bucket size
+    refill_rate: float  # Tokens added per second
+    initial_tokens: int | None = None  # Start with this many (default: max_tokens)
 
 
 class TokenBucket:
@@ -24,13 +24,15 @@ class TokenBucket:
 
     def __init__(self, config: RateLimitConfig):
         self.config = config
-        self._tokens = config.initial_tokens if config.initial_tokens is not None else config.max_tokens
+        self._tokens: float = (
+            config.initial_tokens if config.initial_tokens is not None else config.max_tokens
+        )
         self._last_refill = time.monotonic()
         self._lock = asyncio.Lock()
 
     async def take(self, tokens: int = 1) -> float:
         """Take tokens from bucket, waiting if necessary.
-        
+
         Returns:
             Time waited in seconds.
         """
@@ -41,8 +43,7 @@ class TokenBucket:
                 # Refill tokens based on elapsed time
                 elapsed = now - self._last_refill
                 self._tokens = min(
-                    self.config.max_tokens,
-                    self._tokens + elapsed * self.config.refill_rate
+                    self.config.max_tokens, self._tokens + elapsed * self.config.refill_rate
                 )
                 self._last_refill = now
 
@@ -70,32 +71,32 @@ class TokenBucket:
 # - Fyers: Data Socket 100 symbols, 1 connection, Quotes 50/req, Expired intraday 10/day
 
 UPSTOX_WEBSOCKET = RateLimitConfig(
-    max_tokens=100,        # Connection operations
-    refill_rate=10.0,      # 10 per second
+    max_tokens=100,  # Connection operations
+    refill_rate=10.0,  # 10 per second
 )
 
 UPSTOX_REST = RateLimitConfig(
-    max_tokens=10,         # Burst allowance
+    max_tokens=10,  # Burst allowance
     refill_rate=1.0 / 30.0,  # 1 per 30 seconds (option chain)
 )
 
 FYERS_WEBSOCKET = RateLimitConfig(
-    max_tokens=100,        # Subscribe operations
-    refill_rate=5.0,       # 5 per second
+    max_tokens=100,  # Subscribe operations
+    refill_rate=5.0,  # 5 per second
 )
 
 FYERS_REST_QUOTES = RateLimitConfig(
-    max_tokens=50,         # 50 symbols per request
-    refill_rate=5.0,       # 5 per second
+    max_tokens=50,  # 50 symbols per request
+    refill_rate=5.0,  # 5 per second
 )
 
 FYERS_HISTORY = RateLimitConfig(
-    max_tokens=10,         # 10 intraday calls per day
+    max_tokens=10,  # 10 intraday calls per day
     refill_rate=10.0 / 86400.0,  # 10 per day spread out
 )
 
 FYERS_HISTORY_DAILY = RateLimitConfig(
-    max_tokens=100,        # Daily calls (2 years)
+    max_tokens=100,  # Daily calls (2 years)
     refill_rate=100.0 / 86400.0,  # 100 per day
 )
 
@@ -126,13 +127,14 @@ fyers_limits = RateLimiterRegistry()
 async def demo():
     """Quick demo of rate limiting."""
     limiter = TokenBucket(UPSTOX_REST)
-    
+
     # Try to take 5 tokens (only 10 available, refill 1/30s)
     for i in range(5):
         waited = await limiter.take(1)
-        print(f"Take {i+1}: waited {waited:.3f}s, available: {limiter.available()}")
+        print(f"Take {i + 1}: waited {waited:.3f}s, available: {limiter.available()}")
 
 
 if __name__ == "__main__":
     import asyncio
+
     asyncio.run(demo())

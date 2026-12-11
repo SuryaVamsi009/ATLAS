@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta
 
-from atlas.backtest.engine import BacktestEngine, BacktestBar
+from atlas.backtest.engine import BacktestBar, BacktestEngine
 from atlas.quant.strategy_spec import StrategyFamily, StrategySpec
 
 

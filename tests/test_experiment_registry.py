@@ -104,9 +104,7 @@ class TestExperimentRegistrySchema:
             "pnl_curve",
         }
         with registry._conn() as conn:
-            rows = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
+            rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         tables = {row[0] for row in rows}
         assert expected.issubset(tables)
 

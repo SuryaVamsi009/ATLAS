@@ -527,9 +527,7 @@ def _assert_no_lookahead(bars: list[list[float]], i: int, feature_name: str) -> 
     if not bars:
         raise ValueError(f"{feature_name}: bars must not be empty")
     if i < 0 or i >= len(bars):
-        raise ValueError(
-            f"{feature_name}: bar index {i} out of range (0 <= i < {len(bars)})"
-        )
+        raise ValueError(f"{feature_name}: bar index {i} out of range (0 <= i < {len(bars)})")
     # With the full array there are no bars beyond the last index, so nothing
     # can leak forward and the check is trivially satisfied.
     if i == len(bars) - 1:
@@ -544,7 +542,7 @@ def _assert_no_lookahead(bars: list[list[float]], i: int, feature_name: str) -> 
         try:
             return bool(np.isclose(float(a), float(b), equal_nan=True))
         except (TypeError, ValueError):
-            return a == b
+            return bool(a == b)
 
     # Single-array indicators: each only reads bars up to index i when
     # producing its value at i, so slice_bars[-1] must equal full_bars[i].
@@ -561,7 +559,9 @@ def _assert_no_lookahead(bars: list[list[float]], i: int, feature_name: str) -> 
         ("bollinger_bands", bollinger_bands(slice_bars), bollinger_bands(bars)),
         ("stochastic", stochastic(slice_bars), stochastic(bars)),
     ):
-        for arr_idx, (s_arr, f_arr) in enumerate(zip(_as_arrays(s_res), _as_arrays(f_res), strict=False)):
+        for arr_idx, (s_arr, f_arr) in enumerate(
+            zip(_as_arrays(s_res), _as_arrays(f_res), strict=False)
+        ):
             checks.append((f"{name}[{arr_idx}]", s_arr[-1], f_arr[i]))
 
     for name, s_val, f_val in checks:

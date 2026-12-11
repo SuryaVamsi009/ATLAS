@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 
 class StrategyFamily(Enum):
@@ -32,14 +32,14 @@ class OptionType(Enum):
 class OrderType(Enum):
     MARKET = "MARKET"
     LIMIT = "LIMIT"
-    SL = "SL"          # Stop-loss limit
-    SL_M = "SL-M"      # Stop-loss market (NOT allowed on options per NSE)
+    SL = "SL"  # Stop-loss limit
+    SL_M = "SL-M"  # Stop-loss market (NOT allowed on options per NSE)
 
 
 class ProductType(Enum):
-    MIS = "MIS"        # Intraday, squared off same day
-    CNC = "CNC"        # Delivery
-    NRML = "NRML"      # Normal (overnight for F&O)
+    MIS = "MIS"  # Intraday, squared off same day
+    CNC = "CNC"  # Delivery
+    NRML = "NRML"  # Normal (overnight for F&O)
 
 
 @dataclass
@@ -52,7 +52,7 @@ class LegSpec:
     action: Literal["BUY", "SELL"]
     quantity: int = 1
     # Target delta for selection (e.g., 0.40 for long leg of bull spread)
-    target_delta: Optional[float] = None
+    target_delta: float | None = None
     # Selection rule: "atm", "otm", "itm", "delta", "strike"
     selection_rule: str = "delta"
 
@@ -93,16 +93,16 @@ class StrategySpec:
 
     # Exit rules
     exit_target_pct: float = 0.60  # 60% of max profit (debit) or 60% of credit (credit)
-    stop_loss_pct: float = 0.50    # 50% of debit paid or 50% of credit received
+    stop_loss_pct: float = 0.50  # 50% of debit paid or 50% of credit received
     stop_type: OrderType = OrderType.SL  # Stop-limit (SL-M not allowed on options)
     stop_limit_slippage_bps: int = 100  # Gap slippage buffer for stop-limit
 
     # Time exit
-    time_exit_dte: int = 2        # Exit 2 days before expiry
-    time_exit_max_days: int = 5   # Or max 5 days from entry, whichever first
+    time_exit_dte: int = 2  # Exit 2 days before expiry
+    time_exit_max_days: int = 5  # Or max 5 days from entry, whichever first
 
     # Extension rule (optional)
-    extension_rule: Optional[str] = None
+    extension_rule: str | None = None
     # Example: "if close above 20-day high and ADX above 25, trail stop instead of exiting"
 
     # Sizing
@@ -161,7 +161,7 @@ class StrategySpec:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "StrategySpec":
+    def from_dict(cls, data: dict[str, Any]) -> StrategySpec:
         """Deserialize from dict."""
         legs = [
             LegSpec(
@@ -272,13 +272,15 @@ if __name__ == "__main__":
     print(f"  Setup: {spec.setup}")
     print(f"  Legs: {len(spec.legs)}")
     for i, leg in enumerate(spec.legs):
-        print(f"    Leg {i+1}: {leg.action} {leg.option_type.value} delta={leg.target_delta} expiry={leg.expiry}")
+        print(
+            f"    Leg {i + 1}: {leg.action} {leg.option_type.value} delta={leg.target_delta} expiry={leg.expiry}"
+        )
     print(f"  Entry: {spec.entry_time} at {spec.entry_price_type}")
-    print(f"  Exit target: {spec.exit_target_pct*100:.0f}%")
-    print(f"  Stop: {spec.stop_loss_pct*100:.0f}% ({spec.stop_type.value})")
+    print(f"  Exit target: {spec.exit_target_pct * 100:.0f}%")
+    print(f"  Stop: {spec.stop_loss_pct * 100:.0f}% ({spec.stop_type.value})")
     print(f"  Time exit: DTE={spec.time_exit_dte} or max {spec.time_exit_max_days} days")
     print(f"  Extension: {spec.extension_rule}")
-    print(f"  Risk/trade: {spec.risk_per_trade_pct*100:.1f}%")
+    print(f"  Risk/trade: {spec.risk_per_trade_pct * 100:.1f}%")
     print(f"  Max concurrent: {spec.max_concurrent_trades}")
     print(f"  Regime tags: {spec.regime_tags}")
 

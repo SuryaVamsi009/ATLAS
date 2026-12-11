@@ -40,6 +40,7 @@ DOUBLE_COST_THRESHOLD_PCT = 25.0
 @dataclass
 class CostResult:
     """Result of cost calculation."""
+
     brokerage: float
     stt: float
     exchange: float
@@ -212,7 +213,10 @@ class CostModel:
             premium=premium,
             lot_size=lot_size,
             trade_date=trade_date,
-            slippage_bps=self.ref_manager.get_charges(trade_date or date.today()).slippage_bps_per_side * 2,
+            slippage_bps=self.ref_manager.get_charges(
+                trade_date or date.today()
+            ).slippage_bps_per_side
+            * 2,
         )
 
     def calculate_round_trip(

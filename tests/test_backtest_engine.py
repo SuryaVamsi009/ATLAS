@@ -8,17 +8,14 @@ from __future__ import annotations
 
 from datetime import date
 
-import pytest
-
 from atlas.backtest.data_adapter import create_backtest_adapter, make_data_loader
 from atlas.backtest.engine import (
+    DEFAULT_COST_CONFIG,
     BacktestEngine,
     CostConfig,
-    DEFAULT_COST_CONFIG,
-    EraRule,
-    get_era_rule,
     calculate_slippage,
     calculate_trade_costs,
+    get_era_rule,
 )
 from atlas.quant.strategy_spec import (
     LegSpec,
@@ -29,9 +26,7 @@ from atlas.quant.strategy_spec import (
 )
 
 
-def make_spec(
-    name: str = "det_bull_spread", expiry: date = date(2026, 1, 13)
-) -> StrategySpec:
+def make_spec(name: str = "det_bull_spread", expiry: date = date(2026, 1, 13)) -> StrategySpec:
     return StrategySpec(
         name=name,
         version=1,
@@ -214,9 +209,7 @@ class TestBacktestEraBoundary:
 class TestBacktestMockAdapterFeatures:
     def test_mock_underlying_bars_are_weekday_only(self):
         adapter = create_backtest_adapter(use_mock=True)
-        bars = adapter.load_underlying_bars(
-            "NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 10)
-        )
+        bars = adapter.load_underlying_bars("NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 10))
         assert len(bars) > 0
         for bar in bars:
             assert bar.timestamp.weekday() < 5  # Mon-Fri only
@@ -225,9 +218,7 @@ class TestBacktestMockAdapterFeatures:
 
     def test_mock_option_chain_has_atm_contract(self):
         adapter = create_backtest_adapter(use_mock=True)
-        chain = adapter.load_option_chain(
-            "NIFTY", date(2026, 1, 13), date(2026, 1, 5)
-        )
+        chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
         assert len(chain) > 0
         assert "24000_CE" in chain
         c = chain["24000_CE"]

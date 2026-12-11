@@ -19,7 +19,7 @@ from datetime import date, datetime
 
 import pytest
 
-from atlas.backtest.engine import BacktestEngine, ClosedTrade, Position, get_era_rule
+from atlas.backtest.engine import BacktestEngine, Position, get_era_rule
 from atlas.quant.strategy_spec import (
     LegSpec,
     OptionType,
