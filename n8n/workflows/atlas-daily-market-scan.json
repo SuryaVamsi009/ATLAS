@@ -1,0 +1,90 @@
+{
+  "name": "ATLAS Daily Market Scan",
+  "nodes": [
+    {
+      "id": "a6099af5-8ac3-4ce8-b8d7-cf19660664dd",
+      "name": "Schedule 9:00 IST (Mon\u2013Fri)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        200
+      ],
+      "parameters": {
+        "rules": [
+          {
+            "mode": "cron",
+            "cronExpression": "30 3 * * 1-5",
+            "timezone": "UTC"
+          }
+        ],
+        "options": {}
+      }
+    },
+    {
+      "id": "1e944cab-330e-43c6-aa9f-baf53a18f7c3",
+      "name": "Manual execute",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        400
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c54f7540-09a4-48b5-b105-ed2e82608653",
+      "name": "1 \u25b8 daily_market_scan.py",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        450,
+        300
+      ],
+      "parameters": {
+        "authentication": "none",
+        "requestMethod": "POST",
+        "url": "http://127.0.0.1:8765/daily_market_scan",
+        "responseFormat": "json",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": {}
+      }
+    }
+  ],
+  "connections": {
+    "Schedule 9:00 IST (Mon\u2013Fri)": {
+      "main": [
+        [
+          {
+            "node": "1 \u25b8 daily_market_scan.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual execute": {
+      "main": [
+        [
+          {
+            "node": "1 \u25b8 daily_market_scan.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionDataSave": "all",
+    "executionDataSaveOnError": "all",
+    "timezone": "UTC"
+  },
+  "id": "f7f39e54-50fe-4c68-8610-073da854976c",
+  "active": true,
+  "versionId": "0df1f95d-5c28-4e85-a903-95f549de8530",
+  "triggerCount": 0
+}

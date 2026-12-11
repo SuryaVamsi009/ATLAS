@@ -659,8 +659,10 @@ class BacktestEngine:
             lots = 1
 
         # Q-6: position size limit — capital deployed for this position must not
-        # exceed max_position_size_pct of current equity.
-        position_capital = abs(net_debit) * lots
+        # exceed max_position_size_pct of current equity. net_debit is in premium
+        # points, so convert it to INR before comparing with capital.
+        lot_size = self.era_rule.lot_size if self.era_rule else get_era_rule(trade_date).lot_size
+        position_capital = abs(net_debit) * lots * lot_size
         max_position_capital = self.capital * self.max_position_size_pct
         if position_capital > max_position_capital:
             self._record_skip(
@@ -751,13 +753,17 @@ class BacktestEngine:
         )
 
     def _symbol_exposure(self, symbol: str) -> float:
-        """Current deployed capital for open positions in ``symbol``.
+        """Current deployed capital in INR for open positions in ``symbol``.
 
         Positions do not store the underlying symbol directly, so every open
         position in a single-symbol backtest counts toward that symbol's
-        exposure. Use abs(net_debit) as the deployed capital proxy.
+        exposure. net_debit is in premium points and already includes the lot
+        count; multiply by the entry era's lot size to obtain rupee exposure.
         """
-        return sum(abs(pos.net_debit) for pos in self.open_positions)
+        return sum(
+            abs(pos.net_debit) * get_era_rule(pos.entry_date).lot_size
+            for pos in self.open_positions
+        )
 
     def _evaluate_setup(self, trade_date: date, underlying_bars: list) -> bool:
         """Evaluate setup conditions from spec.setup string."""

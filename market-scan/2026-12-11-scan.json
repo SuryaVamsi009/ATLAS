@@ -1,0 +1,25 @@
+{
+  "timestamp": "2026-12-11T18:43:14.762869",
+  "signals": [
+    {
+      "symbol": "HDFCBANK.NS",
+      "strategies": {
+        "vwap_reversion": {
+          "direction": "LONG",
+          "conviction": 0.55,
+          "reason": "Bullish trend + RSI above 50"
+        }
+      }
+    },
+    {
+      "symbol": "ICICIBANK.NS",
+      "strategies": {
+        "vwap_reversion": {
+          "direction": "LONG",
+          "conviction": 0.55,
+          "reason": "Bullish trend + RSI above 50"
+        }
+      }
+    }
+  ]
+}
