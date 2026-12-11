@@ -525,15 +525,21 @@ class BacktestEngine:
             # intrabar stop fill cannot be verified, so when
             # ``intrabar_stop_slippage_bps > 0`` the fill is assumed at a worse
             # price than the stop:
-            #   Long (debit) stop-loss:  fill at stop * (1 + bps / 10000)
-            #   Short (credit) stop-loss: fill at stop * (1 - bps / 10000)
+            #   Debit spread (long premium): stop triggers on value DROP.
+            #     Adverse fill = sell at LOWER price → stop * (1 - bps / 10000)
+            #   Credit spread (short premium): stop triggers on value RISE.
+            #     Adverse fill = buy back at HIGHER price → stop * (1 + bps / 10000)
             # When bps = 0 (default) slippage is off and stop_fill_price stays 0.0.
             stop_fill_price = 0.0
             if self.intrabar_stop_slippage_bps > 0:
                 if is_debit:
-                    stop_fill_price = stop_price * (1.0 + self.intrabar_stop_slippage_bps / 10000.0)
-                else:
+                    # Debit spread (long premium): stop triggers when value DROPS.
+                    # Adverse fill = sell at LOWER price than stop → worse P&L.
                     stop_fill_price = stop_price * (1.0 - self.intrabar_stop_slippage_bps / 10000.0)
+                else:
+                    # Credit spread (short premium): stop triggers when value RISES.
+                    # Adverse fill = buy back at HIGHER price than stop → worse P&L.
+                    stop_fill_price = stop_price * (1.0 + self.intrabar_stop_slippage_bps / 10000.0)
             return (
                 "stop",
                 datetime.combine(trade_date, datetime.min.time()),

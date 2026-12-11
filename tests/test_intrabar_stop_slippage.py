@@ -4,8 +4,8 @@ Additive modeling only -- backtest fill convention, not live execution.
 
 Covers:
 - ``intrabar_stop_slippage_bps`` defaults to 0 (existing behavior preserved).
-- Long (debit) stop-loss fills worse (higher) than stop price when slippage > 0.
-- Short (credit) stop-loss fills worse (lower) than stop price when slippage > 0.
+- Debit (long premium) stop-loss fills worse (LOWER) than stop price when slippage > 0.
+- Credit (short premium) stop-loss fills worse (HIGHER) than stop price when slippage > 0.
 - Slippage amount matches bps calculation.
 - Target exits unaffected by stop slippage.
 
@@ -137,46 +137,54 @@ class TestDefaultSlippagePreservesBehavior:
         assert stop_fill_price == 0.0  # slippage off
 
 
-class TestLongStopLossFillsWorse:
-    def test_long_stop_fills_above_stop_price(self):
+class TestDebitStopLossFillsWorse:
+    """Debit spread (long premium): stop triggers on value DROP.
+    Adverse fill = sell at LOWER price than stop.
+    """
+
+    def test_debit_stop_fills_below_stop_price(self):
         engine = make_engine(intrabar_stop_slippage_bps=10.0)
         pos = make_position(net_debit=100.0, stop_price=50.0)
         engine._load_chain_for_position = lambda p, d: chain_at(40.0)  # triggers stop
         result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
         assert result is not None
         _reason, _time, _prices, stop_fill_price = result
-        # Long stop-loss: worse fill = higher than stop.
-        assert stop_fill_price == pytest.approx(50.0 * (1 + 10.0 / 10000.0))
-        assert stop_fill_price > 50.0
+        # Debit stop-loss: worse fill = LOWER than stop.
+        assert stop_fill_price == pytest.approx(50.0 * (1 - 10.0 / 10000.0))
+        assert stop_fill_price < 50.0
 
-    def test_long_stop_slippage_matches_bps(self):
+    def test_debit_stop_slippage_matches_bps(self):
         engine = make_engine(intrabar_stop_slippage_bps=25.0)
         pos = make_position(net_debit=100.0, stop_price=100.0)
         engine._load_chain_for_position = lambda p, d: chain_at(90.0)
         result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
         _reason, _time, _prices, stop_fill_price = result
-        assert stop_fill_price == pytest.approx(100.0 * (1 + 25.0 / 10000.0))  # 100.25
+        assert stop_fill_price == pytest.approx(100.0 * (1 - 25.0 / 10000.0))  # 99.75
 
 
-class TestShortStopLossFillsWorse:
-    def test_short_stop_fills_below_stop_price(self):
+class TestCreditStopLossFillsWorse:
+    """Credit spread (short premium): stop triggers on value RISE.
+    Adverse fill = buy back at HIGHER price than stop.
+    """
+
+    def test_credit_stop_fills_above_stop_price(self):
         engine = make_engine(intrabar_stop_slippage_bps=10.0)
         pos = make_position(net_debit=-100.0, stop_price=150.0)
         engine._load_chain_for_position = lambda p, d: chain_at(160.0)  # triggers stop
         result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
         assert result is not None
         _reason, _time, _prices, stop_fill_price = result
-        # Short stop-loss: worse fill = lower than stop.
-        assert stop_fill_price == pytest.approx(150.0 * (1 - 10.0 / 10000.0))
-        assert stop_fill_price < 150.0
+        # Credit stop-loss: worse fill = HIGHER than stop.
+        assert stop_fill_price == pytest.approx(150.0 * (1 + 10.0 / 10000.0))
+        assert stop_fill_price > 150.0
 
-    def test_short_stop_slippage_matches_bps(self):
+    def test_credit_stop_slippage_matches_bps(self):
         engine = make_engine(intrabar_stop_slippage_bps=20.0)
         pos = make_position(net_debit=-100.0, stop_price=200.0)
         engine._load_chain_for_position = lambda p, d: chain_at(210.0)
         result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
         _reason, _time, _prices, stop_fill_price = result
-        assert stop_fill_price == pytest.approx(200.0 * (1 - 20.0 / 10000.0))  # 196.0
+        assert stop_fill_price == pytest.approx(200.0 * (1 + 20.0 / 10000.0))  # 200.40
 
 
 class TestStopFillPriceRecordedOnClosedTrade:
@@ -184,11 +192,12 @@ class TestStopFillPriceRecordedOnClosedTrade:
         engine = engine_with_era(make_engine(intrabar_stop_slippage_bps=10.0))
         pos = make_position(net_debit=100.0, stop_price=50.0)
         engine._load_chain_for_position = lambda p, d: chain_at(40.0)
+        # Debit stop: fill at LOWER price (50 * 0.999 = 49.95)
         exit_prices = {leg_key(24100.0, "CE"): 40.0}
         closed = engine._close_position(
-            pos, "stop", datetime(2026, 1, 10, 15, 30), exit_prices, 50.0 * (1 + 10.0 / 10000.0)
+            pos, "stop", datetime(2026, 1, 10, 15, 30), exit_prices, 50.0 * (1 - 10.0 / 10000.0)
         )
-        assert closed.stop_fill_price == pytest.approx(50.05)
+        assert closed.stop_fill_price == pytest.approx(49.95)
 
     def test_stop_fill_price_zero_when_slippage_off(self):
         engine = engine_with_era(make_engine(intrabar_stop_slippage_bps=0.0))
