@@ -1,0 +1,223 @@
+"""Intrabar stop slippage modeling (Phase 3 item Q-8).
+
+Additive modeling only -- backtest fill convention, not live execution.
+
+Covers:
+- ``intrabar_stop_slippage_bps`` defaults to 0 (existing behavior preserved).
+- Long (debit) stop-loss fills worse (higher) than stop price when slippage > 0.
+- Short (credit) stop-loss fills worse (lower) than stop price when slippage > 0.
+- Slippage amount matches bps calculation.
+- Target exits unaffected by stop slippage.
+
+Uses the mock-friendly engine internals directly (no live data, no
+daily_market_scan).
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+import pytest
+
+from atlas.backtest.engine import BacktestEngine, ClosedTrade, Position, get_era_rule
+from atlas.quant.strategy_spec import (
+    LegSpec,
+    OptionType,
+    OrderType,
+    StrategyFamily,
+    StrategySpec,
+)
+
+ENTRY_DATE = date(2026, 1, 5)
+EXPIRY = date(2026, 1, 13)
+
+
+def make_spec(debit: bool = True) -> StrategySpec:
+    """Debit (long) or credit (short) spread spec."""
+    leg_action = "BUY" if debit else "SELL"
+    return StrategySpec(
+        name="stop_slippage_spec",
+        version=1,
+        family=StrategyFamily.DEBIT_SPREAD,
+        setup="stop slippage test setup",
+        legs=[
+            LegSpec(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=EXPIRY,
+                action=leg_action,
+                quantity=1,
+                target_delta=0.40,
+                selection_rule="delta",
+            ),
+        ],
+        exit_target_pct=0.60,
+        stop_loss_pct=0.50,
+        stop_type=OrderType.SL,
+        time_exit_dte=2,
+        time_exit_max_days=5,
+        risk_per_trade_pct=0.01,
+        max_concurrent_trades=3,
+        regime_tags=["era_2026_jan_onward"],
+        created_by="test",
+    )
+
+
+def make_engine(**kwargs) -> BacktestEngine:
+    return BacktestEngine(
+        make_spec(),
+        lambda *a, **k: [],
+        initial_capital=1_000_000,
+        random_seed=42,
+        **kwargs,
+    )
+
+
+def engine_with_era(engine: BacktestEngine) -> BacktestEngine:
+    engine.era_rule = get_era_rule(ENTRY_DATE)
+    return engine
+
+
+def leg_key(strike: float, option_type: str) -> str:
+    """Engine keys legs as ``strike_optionType_expiry``."""
+    return f"{strike}_{option_type}_{EXPIRY}"
+
+
+def make_position(
+    net_debit: float,
+    stop_price: float,
+    exit_reason: str = "stop",
+) -> Position:
+    """Build a single-leg position with the given net_debit and stop_price."""
+    action = "BUY" if net_debit > 0 else "SELL"
+    return Position(
+        spec=make_spec(debit=(net_debit > 0)),
+        entry_date=ENTRY_DATE,
+        entry_time=datetime(2026, 1, 5, 9, 15),
+        legs=[
+            {
+                "strike": 24100.0,
+                "option_type": "CE",
+                "action": action,
+                "entry_price": abs(net_debit),
+                "quantity": 1,
+                "expiry": EXPIRY,
+                "filled": True,
+            }
+        ],
+        net_debit=net_debit,
+        max_profit=abs(net_debit),
+        max_loss=abs(net_debit),
+        stop_price=stop_price,
+        target_price=abs(net_debit) * 1.5,
+        time_exit_date=date(2026, 1, 11),
+        regime_tag="era_2026_jan_onward",
+        leg_fill_status="both",
+    )
+
+
+def chain_at(mid: float) -> dict:
+    """Return chain data whose mid price is ``mid`` for the position leg."""
+    return {leg_key(24100.0, "CE"): {"bid": mid - 0.5, "ask": mid + 0.5}}
+
+
+class TestDefaultSlippagePreservesBehavior:
+    def test_intrabar_stop_slippage_defaults_to_zero(self):
+        engine = make_engine()
+        assert engine.intrabar_stop_slippage_bps == 0.0
+
+    def test_stop_with_zero_slippage_records_zero_fill_price(self):
+        engine = make_engine(intrabar_stop_slippage_bps=0.0)
+        pos = make_position(net_debit=100.0, stop_price=50.0)
+        engine._load_chain_for_position = lambda p, d: chain_at(40.0)  # triggers stop
+        result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
+        assert result is not None
+        reason, _time, _prices, stop_fill_price = result
+        assert reason == "stop"
+        assert stop_fill_price == 0.0  # slippage off
+
+
+class TestLongStopLossFillsWorse:
+    def test_long_stop_fills_above_stop_price(self):
+        engine = make_engine(intrabar_stop_slippage_bps=10.0)
+        pos = make_position(net_debit=100.0, stop_price=50.0)
+        engine._load_chain_for_position = lambda p, d: chain_at(40.0)  # triggers stop
+        result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
+        assert result is not None
+        _reason, _time, _prices, stop_fill_price = result
+        # Long stop-loss: worse fill = higher than stop.
+        assert stop_fill_price == pytest.approx(50.0 * (1 + 10.0 / 10000.0))
+        assert stop_fill_price > 50.0
+
+    def test_long_stop_slippage_matches_bps(self):
+        engine = make_engine(intrabar_stop_slippage_bps=25.0)
+        pos = make_position(net_debit=100.0, stop_price=100.0)
+        engine._load_chain_for_position = lambda p, d: chain_at(90.0)
+        result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
+        _reason, _time, _prices, stop_fill_price = result
+        assert stop_fill_price == pytest.approx(100.0 * (1 + 25.0 / 10000.0))  # 100.25
+
+
+class TestShortStopLossFillsWorse:
+    def test_short_stop_fills_below_stop_price(self):
+        engine = make_engine(intrabar_stop_slippage_bps=10.0)
+        pos = make_position(net_debit=-100.0, stop_price=150.0)
+        engine._load_chain_for_position = lambda p, d: chain_at(160.0)  # triggers stop
+        result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
+        assert result is not None
+        _reason, _time, _prices, stop_fill_price = result
+        # Short stop-loss: worse fill = lower than stop.
+        assert stop_fill_price == pytest.approx(150.0 * (1 - 10.0 / 10000.0))
+        assert stop_fill_price < 150.0
+
+    def test_short_stop_slippage_matches_bps(self):
+        engine = make_engine(intrabar_stop_slippage_bps=20.0)
+        pos = make_position(net_debit=-100.0, stop_price=200.0)
+        engine._load_chain_for_position = lambda p, d: chain_at(210.0)
+        result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
+        _reason, _time, _prices, stop_fill_price = result
+        assert stop_fill_price == pytest.approx(200.0 * (1 - 20.0 / 10000.0))  # 196.0
+
+
+class TestStopFillPriceRecordedOnClosedTrade:
+    def test_stop_fill_price_recorded_on_close(self):
+        engine = engine_with_era(make_engine(intrabar_stop_slippage_bps=10.0))
+        pos = make_position(net_debit=100.0, stop_price=50.0)
+        engine._load_chain_for_position = lambda p, d: chain_at(40.0)
+        exit_prices = {leg_key(24100.0, "CE"): 40.0}
+        closed = engine._close_position(
+            pos, "stop", datetime(2026, 1, 10, 15, 30), exit_prices, 50.0 * (1 + 10.0 / 10000.0)
+        )
+        assert closed.stop_fill_price == pytest.approx(50.05)
+
+    def test_stop_fill_price_zero_when_slippage_off(self):
+        engine = engine_with_era(make_engine(intrabar_stop_slippage_bps=0.0))
+        pos = make_position(net_debit=100.0, stop_price=50.0)
+        exit_prices = {leg_key(24100.0, "CE"): 40.0}
+        closed = engine._close_position(
+            pos, "stop", datetime(2026, 1, 10, 15, 30), exit_prices, 0.0
+        )
+        assert closed.stop_fill_price == 0.0
+
+
+class TestTargetExitsUnaffected:
+    def test_target_exit_records_zero_stop_fill_price(self):
+        engine = engine_with_era(make_engine(intrabar_stop_slippage_bps=10.0))
+        pos = make_position(net_debit=100.0, stop_price=50.0)
+        # Target exit path: stop slippage must not apply.
+        exit_prices = {leg_key(24100.0, "CE"): 160.0}
+        closed = engine._close_position(
+            pos, "target", datetime(2026, 1, 10, 15, 30), exit_prices, 0.0
+        )
+        assert closed.exit_reason == "target"
+        assert closed.stop_fill_price == 0.0
+
+    def test_non_stop_exit_does_not_apply_stop_slippage(self):
+        engine = engine_with_era(make_engine(intrabar_stop_slippage_bps=10.0))
+        pos = make_position(net_debit=100.0, stop_price=50.0)
+        exit_prices = {leg_key(24100.0, "CE"): 160.0}
+        for reason in ("target", "time", "extension"):
+            closed = engine._close_position(
+                pos, reason, datetime(2026, 1, 10, 15, 30), exit_prices, 0.0
+            )
+            assert closed.stop_fill_price == 0.0

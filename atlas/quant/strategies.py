@@ -103,6 +103,10 @@ class Strategy(ABC):
         name: str,
         min_conviction: float = 0.55,
         max_positions: int = 1,
+        regime_filter: bool = False,
+        allowed_regime_trends: tuple = ("up", "chop"),
+        allowed_regime_vols: tuple = ("low", "med"),
+        regime_tag: str | None = None,
     ):
         """Initialize strategy.
 
@@ -110,11 +114,46 @@ class Strategy(ABC):
             name: Strategy name
             min_conviction: Minimum conviction to emit signal
             max_positions: Maximum concurrent positions
+            regime_filter: When True, gate signals on the current regime tag
+            allowed_regime_trends: Regime trends permitted when filter is on
+            allowed_regime_vols: Regime vols permitted when filter is on
+            regime_tag: Current regime tag (set externally by the engine)
         """
         self.name = name
         self.min_conviction = min_conviction
         self.max_positions = max_positions
         self.active_signals: dict[str, Signal] = {}
+        self.regime_filter = regime_filter
+        self.allowed_regime_trends = tuple(allowed_regime_trends)
+        self.allowed_regime_vols = tuple(allowed_regime_vols)
+        self.regime_tag = regime_tag
+
+    def _regime_allowed(self, regime_tag: str | None) -> bool:
+        """Return True if the given regime tag permits trading.
+
+        The filter is permissive (returns True) when:
+        - ``regime_filter`` is off, or
+        - ``regime_tag`` is None or empty, or
+        - ``regime_tag`` is malformed and cannot be parsed (don't block
+          unknown regimes).
+
+        Otherwise True only when both trend and vol are in the allowed sets.
+
+        Expected tag format: ``era_<name>_trend_<trend>_vol_<vol>``.
+        """
+        if not self.regime_filter:
+            return True
+        if not regime_tag:
+            return True
+        parts = regime_tag.split("_")
+        try:
+            trend_idx = parts.index("trend")
+            vol_idx = parts.index("vol")
+            trend = parts[trend_idx + 1]
+            vol = parts[vol_idx + 1]
+        except (ValueError, IndexError):
+            return True
+        return trend in self.allowed_regime_trends and vol in self.allowed_regime_vols
 
     @abstractmethod
     def generate_signal(
@@ -186,8 +225,19 @@ class ORBStrategy(Strategy):
         min_volume_ratio: float = 1.2,
         risk_reward: float = 2.0,
         min_conviction: float = 0.6,
+        regime_filter: bool = False,
+        allowed_regime_trends: tuple = ("up", "chop"),
+        allowed_regime_vols: tuple = ("low", "med"),
+        regime_tag: str | None = None,
     ):
-        super().__init__("ORB", min_conviction=min_conviction)
+        super().__init__(
+            "ORB",
+            min_conviction=min_conviction,
+            regime_filter=regime_filter,
+            allowed_regime_trends=allowed_regime_trends,
+            allowed_regime_vols=allowed_regime_vols,
+            regime_tag=regime_tag,
+        )
         self.range_minutes = range_minutes
         self.min_volume_ratio = min_volume_ratio
         self.risk_reward = risk_reward
@@ -198,6 +248,10 @@ class ORBStrategy(Strategy):
         bars: list[list[float]],
         current_position: int = 0,
     ) -> Signal | None:
+        # Regime filter: deactivate strategy in unfavorable regimes.
+        if self.regime_filter and not self._regime_allowed(self.regime_tag):
+            return None
+
         if len(bars) < self.range_minutes + 5:
             return None
 
@@ -326,8 +380,19 @@ class VWAPReversionStrategy(Strategy):
         rsi_oversold: float = 35,
         rsi_overbought: float = 65,
         min_conviction: float = 0.55,
+        regime_filter: bool = False,
+        allowed_regime_trends: tuple = ("up", "chop"),
+        allowed_regime_vols: tuple = ("low", "med"),
+        regime_tag: str | None = None,
     ):
-        super().__init__("VWAP_REVERSION", min_conviction=min_conviction)
+        super().__init__(
+            "VWAP_REVERSION",
+            min_conviction=min_conviction,
+            regime_filter=regime_filter,
+            allowed_regime_trends=allowed_regime_trends,
+            allowed_regime_vols=allowed_regime_vols,
+            regime_tag=regime_tag,
+        )
         self.atr_period = atr_period
         self.atr_multiplier = atr_multiplier
         self.rsi_period = rsi_period
@@ -340,6 +405,10 @@ class VWAPReversionStrategy(Strategy):
         bars: list[list[float]],
         current_position: int = 0,
     ) -> Signal | None:
+        # Regime filter: deactivate strategy in unfavorable regimes.
+        if self.regime_filter and not self._regime_allowed(self.regime_tag):
+            return None
+
         if len(bars) < max(self.atr_period, self.rsi_period) + 10:
             return None
 
@@ -484,8 +553,19 @@ class GapFadeStrategy(Strategy):
         min_gap_pct: float = 1.0,
         lookback_bars: int = 30,
         min_conviction: float = 0.55,
+        regime_filter: bool = False,
+        allowed_regime_trends: tuple = ("up", "chop"),
+        allowed_regime_vols: tuple = ("low", "med"),
+        regime_tag: str | None = None,
     ):
-        super().__init__("GAP_FADE", min_conviction=min_conviction)
+        super().__init__(
+            "GAP_FADE",
+            min_conviction=min_conviction,
+            regime_filter=regime_filter,
+            allowed_regime_trends=allowed_regime_trends,
+            allowed_regime_vols=allowed_regime_vols,
+            regime_tag=regime_tag,
+        )
         self.min_gap_pct = min_gap_pct
         self.lookback_bars = lookback_bars
 
@@ -496,6 +576,10 @@ class GapFadeStrategy(Strategy):
         current_position: int = 0,
         prev_day_close: float | None = None,
     ) -> Signal | None:
+        # Regime filter: deactivate strategy in unfavorable regimes.
+        if self.regime_filter and not self._regime_allowed(self.regime_tag):
+            return None
+
         if len(bars) < self.lookback_bars:
             return None
 
@@ -662,11 +746,22 @@ class DebitSpreadStrategy(Strategy):
         self,
         spec: 'StrategySpec | None' = None,
         min_conviction: float = 0.6,
+        regime_filter: bool = False,
+        allowed_regime_trends: tuple = ("up", "chop"),
+        allowed_regime_vols: tuple = ("low", "med"),
+        regime_tag: str | None = None,
     ):
         from atlas.quant.strategy_spec import StrategySpec, create_example_bull_call_spread
         if spec is None:
             spec = create_example_bull_call_spread()
-        super().__init__(spec.name, min_conviction=min_conviction)
+        super().__init__(
+            spec.name,
+            min_conviction=min_conviction,
+            regime_filter=regime_filter,
+            allowed_regime_trends=allowed_regime_trends,
+            allowed_regime_vols=allowed_regime_vols,
+            regime_tag=regime_tag,
+        )
         self.spec = spec
         self.max_positions = spec.max_concurrent_trades
 
@@ -676,6 +771,10 @@ class DebitSpreadStrategy(Strategy):
         bars: list[list[float]],
         current_position: int = 0,
     ) -> Signal | None:
+        # Regime filter: deactivate strategy in unfavorable regimes.
+        if self.regime_filter and not self._regime_allowed(self.regime_tag):
+            return None
+
         # This strategy operates on option chains, not underlying bars directly.
         # The actual signal generation happens in the backtest engine.
         # Here we return a placeholder that the orchestrator can use.

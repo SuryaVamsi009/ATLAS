@@ -5,9 +5,20 @@ Features:
 - Date-stamped cost model (brokerage, STT, exchange, slippage)
 - Era-correct rules (lot size, expiry day, margin changes)
 - Stop-limit modeling with gap slippage (no SL-M on options)
+- Intrabar stop slippage modeling (off by default; Q-8)
 - Time exits before expiry
 - Regime tagging per trade
 - Reproducible: stores code commit, data snapshot, config, seeds
+
+Intrabar stop slippage convention (Q-8):
+On 1-minute data the exact intrabar stop fill cannot be verified. When
+``intrabar_stop_slippage_bps > 0`` and a stop is triggered within a bar, the
+fill is assumed at a worse price than the stop:
+
+- Long (debit) stop-loss:  fill at stop_price * (1 + bps / 10000)
+- Short (credit) stop-loss: fill at stop_price * (1 - bps / 10000)
+
+When ``intrabar_stop_slippage_bps = 0`` (default), behavior is unchanged.
 """
 
 from __future__ import annotations
@@ -232,6 +243,7 @@ class Position:
     target_price: float
     time_exit_date: date
     regime_tag: str
+    leg_fill_status: str = "both"  # "both", "leg1_only", "leg2_only", "none"
 
 
 @dataclass
@@ -255,6 +267,8 @@ class ClosedTrade:
     days_held: int
     max_adverse: float
     max_favorable: float
+    leg_fill_status: str = "both"  # records one-leg-fill contingency for the trade
+    stop_fill_price: float = 0.0  # slippage-applied stop fill price (Q-8); 0 when not a stop exit or slippage off
 
 
 @dataclass
@@ -268,8 +282,25 @@ class BacktestResult:
     trades: list[ClosedTrade] = field(default_factory=list)
     equity_curve: list[tuple[date, float]] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
+    per_era_metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
     run_id: str = field(default_factory=lambda: uuid4().hex[:8])
     timestamp: datetime = field(default_factory=datetime.now)
+    # Position/concentration limit observability (Q-6, backtest-only)
+    skipped_entries: list[dict] = field(default_factory=list)
+    halt_info: Optional[dict] = None
+
+
+# ---------------------------------------------------------------------------
+# Forward-only regime detection thresholds (playbook regime tagging)
+# ---------------------------------------------------------------------------
+
+REGIME_EMA_SPAN = 20               # EMA span for trend slope
+REGIME_ATR_PERIOD = 14             # ATR lookback period
+REGIME_TREND_REL_SLOPE_UP = 0.0005     # +5 bps/bar  => up trend
+REGIME_TREND_REL_SLOPE_DOWN = -0.0005  # -5 bps/bar  => down trend
+REGIME_VOL_LOW_PCT = 0.33          # ATR percentile below => low vol
+REGIME_VOL_HIGH_PCT = 0.66         # ATR percentile above => high vol
+REGIME_MIN_BARS = 2                # min bars to compute a regime
 
 
 # ---------------------------------------------------------------------------
@@ -287,12 +318,30 @@ class BacktestEngine:
         cost_config: CostConfig = DEFAULT_COST_CONFIG,
         initial_capital: float = 10_00_000,  # ₹10L
         random_seed: int = 42,
+        simulate_legged_fills: bool = False,
+        per_leg_slippage: bool = False,
+        intrabar_stop_slippage_bps: float = 0.0,
+        # Q-6: Position/concentration limits + circuit-breaker (backtest-only,
+        # off/permissive by default so existing behavior is unchanged).
+        max_position_size_pct: float = 1.0,
+        max_concentration_pct: float = 1.0,
+        circuit_breaker_max_dd_pct: Optional[float] = None,
+        max_concurrent_positions: int = 10,
     ):
         self.spec = spec
         self.data_loader = data_loader
         self.cost_config = cost_config
         self.initial_capital = initial_capital
         self.random_seed = random_seed
+        self.simulate_legged_fills = simulate_legged_fills
+        self.per_leg_slippage = per_leg_slippage
+        self.intrabar_stop_slippage_bps = intrabar_stop_slippage_bps
+
+        # Q-6 risk-limit config (permissive defaults => no behavior change)
+        self.max_position_size_pct = max_position_size_pct
+        self.max_concentration_pct = max_concentration_pct
+        self.circuit_breaker_max_dd_pct = circuit_breaker_max_dd_pct
+        self.max_concurrent_positions = max_concurrent_positions
         np.random.seed(random_seed)
 
         # Runtime state
@@ -302,6 +351,13 @@ class BacktestEngine:
         self.equity_curve: list[tuple[date, float]] = [(spec.created_at, initial_capital)]
         self.current_date: Optional[date] = None
         self.era_rule: Optional[EraRule] = None
+
+        # Q-6 circuit-breaker state
+        self.halted: bool = False
+        self.halt_date: Optional[date] = None
+        self.halt_reason: Optional[str] = None
+        # Entries skipped due to risk limits (observability)
+        self.skipped_entries: list[dict] = []
 
     def run(
         self,
@@ -335,6 +391,23 @@ class BacktestEngine:
             # 3. Record equity
             self.equity_curve.append((trade_date, self.capital))
 
+            # Q-6: circuit-breaker — halt new entries on drawdown breach,
+            # but keep processing exits for existing positions.
+            if (
+                not self.halted
+                and self.circuit_breaker_max_dd_pct is not None
+                and self.capital < self.initial_capital
+            ):
+                peak = max(eq for _d, eq in self.equity_curve)
+                dd = (peak - self.capital) / peak if peak > 0 else 0.0
+                if dd >= self.circuit_breaker_max_dd_pct:
+                    self.halted = True
+                    self.halt_date = trade_date
+                    self.halt_reason = (
+                        f"circuit_breaker_max_dd_pct breached: "
+                        f"drawdown {dd:.4%} >= {self.circuit_breaker_max_dd_pct:.4%}"
+                    )
+
         return self._compile_result(start_date, end_date)
 
     def _get_trading_days(
@@ -357,8 +430,10 @@ class BacktestEngine:
         for pos in self.open_positions:
             exit_result = self._check_exit(pos, trade_date, underlying_symbol)
             if exit_result:
-                exit_reason, exit_time, exit_prices = exit_result
-                closed = self._close_position(pos, exit_reason, exit_time, exit_prices)
+                exit_reason, exit_time, exit_prices, stop_fill_price = exit_result
+                closed = self._close_position(
+                    pos, exit_reason, exit_time, exit_prices, stop_fill_price
+                )
                 self.closed_trades.append(closed)
                 self.capital += closed.net_pnl
             else:
@@ -371,7 +446,12 @@ class BacktestEngine:
         trade_date: date,
         underlying_symbol: str,
     ) -> Optional[tuple[str, datetime, dict]]:
-        """Check if position should exit. Returns (reason, time, prices) or None."""
+        """Check if position should exit.
+
+        Returns (reason, time, prices, stop_fill_price) or None.
+        ``stop_fill_price`` is the slippage-applied stop fill price (Q-8); 0.0
+        unless a stop exit with ``intrabar_stop_slippage_bps > 0``.
+        """
         # Load option chain data for this date
         chain_data = self._load_chain_for_position(pos, trade_date)
         if not chain_data:
@@ -416,12 +496,38 @@ class BacktestEngine:
 
         # Check stop (stop-limit with gap slippage)
         stop_price = pos.stop_price
+        stop_triggered = False
         if is_debit:
             if current_value <= stop_price:
-                return ("stop", datetime.combine(trade_date, datetime.min.time()), current_prices)
+                stop_triggered = True
         else:
             if current_value >= stop_price:
-                return ("stop", datetime.combine(trade_date, datetime.min.time()), current_prices)
+                stop_triggered = True
+
+        if stop_triggered:
+            # Intrabar stop slippage modeling (Q-8): on 1-minute data the exact
+            # intrabar stop fill cannot be verified, so when
+            # ``intrabar_stop_slippage_bps > 0`` the fill is assumed at a worse
+            # price than the stop:
+            #   Long (debit) stop-loss:  fill at stop * (1 + bps / 10000)
+            #   Short (credit) stop-loss: fill at stop * (1 - bps / 10000)
+            # When bps = 0 (default) slippage is off and stop_fill_price stays 0.0.
+            stop_fill_price = 0.0
+            if self.intrabar_stop_slippage_bps > 0:
+                if is_debit:
+                    stop_fill_price = stop_price * (
+                        1.0 + self.intrabar_stop_slippage_bps / 10000.0
+                    )
+                else:
+                    stop_fill_price = stop_price * (
+                        1.0 - self.intrabar_stop_slippage_bps / 10000.0
+                    )
+            return (
+                "stop",
+                datetime.combine(trade_date, datetime.min.time()),
+                current_prices,
+                stop_fill_price,
+            )
 
         # Check time exit (DTE or max days)
         if trade_date >= pos.time_exit_date:
@@ -447,8 +553,19 @@ class BacktestEngine:
 
     def _process_entries(self, trade_date: date, underlying_symbol: str, underlying_bars: list) -> None:
         """Evaluate setups and enter new positions."""
-        # Check max concurrent trades
+        # Q-6: circuit-breaker halts new entries (exits still processed in run()).
+        if self.halted:
+            self._record_skip(trade_date, underlying_symbol, "halted", self.halt_reason or "circuit breaker")
+            return
+
+        # Check max concurrent trades (spec-level cap)
         if len(self.open_positions) >= self.spec.max_concurrent_trades:
+            self._record_skip(trade_date, underlying_symbol, "max_concurrent_trades", str(self.spec.max_concurrent_trades))
+            return
+
+        # Q-6: max concurrent positions (engine-level cap)
+        if len(self.open_positions) >= self.max_concurrent_positions:
+            self._record_skip(trade_date, underlying_symbol, "max_concurrent_positions", str(self.max_concurrent_positions))
             return
 
         # Evaluate setup conditions
@@ -460,18 +577,34 @@ class BacktestEngine:
         if not legs:
             return
 
-        # Calculate entry prices (next session open per spec)
-        entry_prices = self._get_entry_prices(legs, trade_date)
+        # --- Legged-fill contingency modeling (Q-7) ---
+        # When enabled, model whether both legs fill or only leg1 fills.
+        # Default (simulate_legged_fills=False) keeps both legs and preserves
+        # existing behavior exactly.
+        leg_fill_status = "both"
+        entry_legs = legs
+        if self.simulate_legged_fills and len(legs) > 1:
+            # Deterministic draw from the engine's seeded RNG.
+            # ~70% both legs fill; ~30% leg1-only fill (leg2 never fills).
+            if np.random.random() < 0.70:
+                leg_fill_status = "both"
+                entry_legs = legs
+            else:
+                leg_fill_status = "leg1_only"
+                entry_legs = [legs[0]]  # only leg1 fills; leg2 never fills
+
+        # Calculate entry prices (next session open per spec) for filled legs
+        entry_prices = self._get_entry_prices(entry_legs, trade_date)
         if not entry_prices:
             return
 
         # Validate liquidity
-        if not self._check_liquidity(legs, trade_date):
+        if not self._check_liquidity(entry_legs, trade_date):
             return
 
-        # Calculate position parameters
+        # Calculate position parameters (filled legs only)
         net_debit, max_profit, max_loss, stop_price, target_price, time_exit_date = (
-            self._calculate_position_params(legs, entry_prices, trade_date)
+            self._calculate_position_params(entry_legs, entry_prices, trade_date)
         )
 
         # Sizing: risk per trade = risk_pct * capital
@@ -482,29 +615,68 @@ class BacktestEngine:
         else:
             lots = 1
 
-        # Create position
-        position = Position(
-            spec=self.spec,
-            entry_date=trade_date,
-            entry_time=entry_prices.get("entry_time", datetime.combine(trade_date, datetime.min.time())),
-            legs=[
+        # Q-6: position size limit — capital deployed for this position must not
+        # exceed max_position_size_pct of current equity.
+        position_capital = abs(net_debit) * lots
+        max_position_capital = self.capital * self.max_position_size_pct
+        if position_capital > max_position_capital:
+            self._record_skip(
+                trade_date,
+                underlying_symbol,
+                "max_position_size_pct",
+                f"position_capital {position_capital:.2f} > limit {max_position_capital:.2f}",
+            )
+            return
+
+        # Q-6: concentration limit — adding this position must not push same-symbol
+        # exposure above max_concentration_pct of current equity.
+        symbol_exposure = self._symbol_exposure(underlying_symbol)
+        if symbol_exposure + position_capital > self.capital * self.max_concentration_pct:
+            self._record_skip(
+                trade_date,
+                underlying_symbol,
+                "max_concentration_pct",
+                f"exposure {symbol_exposure + position_capital:.2f} > limit {self.capital * self.max_concentration_pct:.2f}",
+            )
+            return
+
+        # Regime from past-and-present bars only (forward-only guarantee)
+        current_index = next(
+            (i for i, b in enumerate(underlying_bars) if b.timestamp.date() == trade_date),
+            len(underlying_bars) - 1,
+        )
+        regime_bars = underlying_bars[: current_index + 1]
+
+        # Create position legs. Unfilled legs (leg1_only -> leg2) are recorded
+        # with quantity 0 and filled=False so entry/exit costs skip them.
+        position_legs = []
+        for i, leg in enumerate(legs):
+            filled = (leg_fill_status == "both") or i == 0
+            position_legs.append(
                 {
                     "strike": leg.strike,
                     "option_type": leg.option_type.value,
                     "action": leg.action,
                     "entry_price": entry_prices.get(f"{leg.strike}_{leg.option_type.value}", 0),
-                    "quantity": leg.quantity * lots,
+                    "quantity": leg.quantity * lots if filled else 0,
                     "expiry": leg.expiry,
+                    "filled": filled,
                 }
-                for leg in legs
-            ],
+            )
+
+        position = Position(
+            spec=self.spec,
+            entry_date=trade_date,
+            entry_time=entry_prices.get("entry_time", datetime.combine(trade_date, datetime.min.time())),
+            legs=position_legs,
             net_debit=net_debit * lots,
             max_profit=max_profit * lots,
             max_loss=max_loss * lots,
             stop_price=stop_price * lots,
             target_price=target_price * lots,
             time_exit_date=time_exit_date,
-            regime_tag=self._get_regime_tag(trade_date, underlying_bars),
+            regime_tag=self._get_regime_tag(trade_date, regime_bars),
+            leg_fill_status=leg_fill_status,
         )
 
         # Deduct costs from capital
@@ -512,6 +684,35 @@ class BacktestEngine:
         self.capital -= entry_costs
 
         self.open_positions.append(position)
+
+    # ------------------------------------------------------------------
+    # Q-6: risk-limit helpers
+    # ------------------------------------------------------------------
+    def _record_skip(
+        self,
+        trade_date: date,
+        underlying_symbol: str,
+        reason: str,
+        detail: str = "",
+    ) -> None:
+        """Record a skipped entry for observability (does not enter a position)."""
+        self.skipped_entries.append(
+            {
+                "date": trade_date,
+                "symbol": underlying_symbol,
+                "reason": reason,
+                "detail": detail,
+            }
+        )
+
+    def _symbol_exposure(self, symbol: str) -> float:
+        """Current deployed capital for open positions in ``symbol``.
+
+        Positions do not store the underlying symbol directly, so every open
+        position in a single-symbol backtest counts toward that symbol's
+        exposure. Use abs(net_debit) as the deployed capital proxy.
+        """
+        return sum(abs(pos.net_debit) for pos in self.open_positions)
 
     def _evaluate_setup(self, trade_date: date, underlying_bars: list) -> bool:
         """Evaluate setup conditions from spec.setup string."""
@@ -577,7 +778,14 @@ class BacktestEngine:
 
     def _calculate_max_profit_debit(self, legs: list[LegSpec], prices: dict) -> float:
         """Max profit for debit spread = width - debit paid."""
-        # Simplified: assume width between strikes
+        # Simplified: assume width between strikes.
+        net_debit = 0.0
+        for leg in legs:
+            price = prices.get(f"{leg.strike}_{leg.option_type.value}", 0)
+            if leg.action == "BUY":
+                net_debit += price * leg.quantity
+            else:
+                net_debit -= price * leg.quantity
         strikes = sorted(set(leg.strike for leg in legs))
         if len(strikes) >= 2:
             width = strikes[-1] - strikes[0]
@@ -586,6 +794,13 @@ class BacktestEngine:
 
     def _calculate_max_loss_credit(self, legs: list[LegSpec], prices: dict) -> float:
         """Max loss for credit spread = width - credit received."""
+        net_debit = 0.0
+        for leg in legs:
+            price = prices.get(f"{leg.strike}_{leg.option_type.value}", 0)
+            if leg.action == "BUY":
+                net_debit += price * leg.quantity
+            else:
+                net_debit -= price * leg.quantity
         strikes = sorted(set(leg.strike for leg in legs))
         if len(strikes) >= 2:
             width = strikes[-1] - strikes[0]
@@ -596,6 +811,9 @@ class BacktestEngine:
         """Calculate entry costs (brokerage, STT, etc.) for all legs."""
         total = 0.0
         for leg in pos.legs:
+            # One-leg-fill contingency: skip legs that never filled (quantity 0).
+            if not leg.get("filled", True):
+                continue
             costs = calculate_trade_costs(
                 side=leg["action"],
                 quantity=leg["quantity"],
@@ -620,6 +838,7 @@ class BacktestEngine:
         exit_reason: str,
         exit_time: datetime,
         exit_prices: dict,
+        stop_fill_price: float = 0.0,
     ) -> ClosedTrade:
         """Close position and calculate P&L."""
         # Calculate exit value
@@ -628,6 +847,11 @@ class BacktestEngine:
         exit_slippage = 0.0
 
         for leg in pos.legs:
+            # One-leg-fill contingency: exit only the filled leg(s).
+            # If leg2 never filled, leg1 is exited alone with per-leg slippage.
+            if not leg.get("filled", True):
+                continue
+
             key = f"{leg['strike']}_{leg['option_type']}_{leg['expiry']}"
             price = exit_prices.get(key, 0)
 
@@ -688,16 +912,124 @@ class BacktestEngine:
             days_held=days_held,
             max_adverse=max_adverse,
             max_favorable=max_favorable,
+            leg_fill_status=pos.leg_fill_status,
+            stop_fill_price=stop_fill_price,
         )
 
+    @staticmethod
+    def _ema(values: np.ndarray, span: int) -> np.ndarray:
+        """Exponential moving average; forward-only (past and present only)."""
+        if values.size == 0:
+            return np.array([], dtype=float)
+        alpha = 2.0 / (span + 1.0)
+        out = np.empty(values.shape, dtype=float)
+        out[0] = values[0]
+        for i in range(1, values.size):
+            out[i] = alpha * values[i] + (1.0 - alpha) * out[i - 1]
+        return out
+
+    @staticmethod
+    def _atr_array(
+        highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int
+    ) -> np.ndarray:
+        """Average True Range; forward-only (atr[i] uses bars up to i only)."""
+        n = closes.size
+        atr = np.full(n, np.nan, dtype=float)
+        if n == 0:
+            return atr
+        prev_close = np.empty(n, dtype=float)
+        prev_close[0] = closes[0]
+        if n > 1:
+            prev_close[1:] = closes[:-1]
+        tr = np.maximum(
+            highs - lows,
+            np.maximum(np.abs(highs - prev_close), np.abs(lows - prev_close)),
+        )
+        for i in range(period - 1, n):
+            atr[i] = float(np.mean(tr[i - period + 1 : i + 1]))
+        return atr
+
+    def _regime_from_bars(self, bars: list) -> str:
+        """Pure forward-only regime suffix from past-and-present bars.
+
+        ``bars`` must contain only bars up to (and including) the current
+        bar; no future bar is consulted. Returns
+        ``trend_<up/down/chop>_vol_<low/med/high>``.
+        """
+        if len(bars) < REGIME_MIN_BARS:
+            return "trend_chop_vol_med"
+
+        closes = np.array([b.close for b in bars], dtype=float)
+        highs = np.array([b.high for b in bars], dtype=float)
+        lows = np.array([b.low for b in bars], dtype=float)
+
+        # --- Trend: EMA slope on past-and-present closes ---
+        ema = self._ema(closes, REGIME_EMA_SPAN)
+        trend = "chop"
+        if (
+            ema.size >= 2
+            and np.isfinite(ema[-1])
+            and np.isfinite(ema[-2])
+            and ema[-2]
+        ):
+            rel_slope = (ema[-1] - ema[-2]) / abs(ema[-2])
+            if rel_slope >= REGIME_TREND_REL_SLOPE_UP:
+                trend = "up"
+            elif rel_slope <= REGIME_TREND_REL_SLOPE_DOWN:
+                trend = "down"
+
+        # --- Vol regime: ATR percentile over trailing window ending at current bar ---
+        atr = self._atr_array(highs, lows, closes, REGIME_ATR_PERIOD)
+        atr = atr[np.isfinite(atr)]
+        vol = "med"
+        if atr.size >= 2:
+            current_atr = atr[-1]
+            percentile = float(np.mean(atr <= current_atr))  # forward-only rank
+            if percentile < REGIME_VOL_LOW_PCT:
+                vol = "low"
+            elif percentile > REGIME_VOL_HIGH_PCT:
+                vol = "high"
+
+        return f"trend_{trend}_vol_{vol}"
+
     def _get_regime_tag(self, trade_date: date, underlying_bars: list) -> str:
-        """Determine regime tag for this trade."""
-        # TODO: Implement regime detection (trend, IV level, era)
+        """Determine regime tag for this trade.
+
+        Forward-only: regime is computed from bars up to and including the
+        current trade date only; no future bar is ever consulted.
+        """
         era = get_era_rule(trade_date).name
-        return f"era_{era}"
+        suffix = self._regime_from_bars(underlying_bars)
+        return f"era_{era}_{suffix}"
 
     def _compile_result(self, start: date, end: date) -> BacktestResult:
-        """Compile final backtest result."""
+        """Compile final backtest result.
+
+        Era handling (playbook §6.4): four market-structure eras are defined in
+        ERA_RULES and the lot size changes from 75 to 65 at the 2026-01-01
+          boundary:
+
+          - pre_2024_nov          (2018-10-10 .. 2024-11-19)  lot 75, weekly Thu
+          - 2024_nov_to_2025_aug  (2024-11-20 .. 2025-08-31)  lot 75, weekly Thu
+          - 2025_sep_to_2025_dec  (2025-09-01 .. 2025-12-30)  lot 75, weekly Tue
+          - 2026_jan_onward       (2026-01-01 .. open)        lot 65, weekly Tue
+
+        Each trading day is assigned its era via get_era_rule(trade_date) in
+        run(); a position's costs and PnL use that day's era rule, so no
+        lot-size or rule bleeds across a boundary.
+
+        Per-era metrics are computed only from trades whose regime tag places
+        them in that era (``era_<name>_...``); statistics never leak across era
+        boundaries, so walk-forward results are valid at each boundary.
+        """
+        halt_info = None
+        if self.halted:
+            halt_info = {
+                "halted": True,
+                "halt_date": self.halt_date,
+                "halt_reason": self.halt_reason,
+            }
+
         return BacktestResult(
             spec=self.spec,
             data_start=start,
@@ -707,14 +1039,43 @@ class BacktestEngine:
             trades=self.closed_trades,
             equity_curve=self.equity_curve,
             metrics=self._calculate_metrics(),
+            per_era_metrics=self._per_era_metrics(),
+            skipped_entries=self.skipped_entries,
+            halt_info=halt_info,
         )
 
-    def _calculate_metrics(self) -> dict[str, Any]:
-        """Calculate backtest metrics per playbook §6.5."""
-        if not self.closed_trades:
-            return {}
+    def _era_from_regime_tag(self, tag: str) -> str:
+        """Extract the era name from a regime tag ``era_<name>_trend_<..>_vol_<..>``.
 
-        trades = self.closed_trades
+        Era names may themselves contain underscores (e.g.
+        ``2024_nov_to_2025_aug``), so the split is on the ``_trend_`` separator
+        that always follows the era name in the tag produced by
+        ``_get_regime_tag``. Falls back to ``"unknown"`` for malformed tags.
+        """
+        prefix = "era_"
+        if not tag.startswith(prefix):
+            return "unknown"
+        rest = tag[len(prefix):]
+        era_name = rest.split("_trend_", 1)[0]
+        return era_name or "unknown"
+
+    def _trade_level_metrics(self, trades: list[ClosedTrade]) -> dict[str, Any]:
+        """Win rate, profit factor, expectancy, etc. for a list of trades.
+
+        Pure function of the supplied trades: no equity curve, no cross-trade
+        state. Used both for aggregate metrics and for per-era metrics so the
+        two are computed identically per trade.
+        """
+        if not trades:
+            return {
+                "total_trades": 0,
+                "win_rate": 0.0,
+                "avg_win": 0.0,
+                "avg_loss": 0.0,
+                "profit_factor": 0.0,
+                "net_expectancy": 0.0,
+            }
+
         n = len(trades)
         wins = [t for t in trades if t.net_pnl > 0]
         losses = [t for t in trades if t.net_pnl <= 0]
@@ -724,15 +1085,93 @@ class BacktestEngine:
 
         return {
             "total_trades": n,
-            "win_rate": len(wins) / n if n > 0 else 0,
-            "avg_win": np.mean([t.net_pnl for t in wins]) if wins else 0,
-            "avg_loss": np.mean([t.net_pnl for t in losses]) if losses else 0,
+            "win_rate": len(wins) / n,
+            "avg_win": float(np.mean([t.net_pnl for t in wins])) if wins else 0.0,
+            "avg_loss": float(np.mean([t.net_pnl for t in losses])) if losses else 0.0,
             "profit_factor": gross_profits / gross_losses if gross_losses > 0 else float("inf"),
-            "net_expectancy": np.mean([t.net_pnl for t in trades]),
+            "net_expectancy": float(np.mean([t.net_pnl for t in trades])),
+        }
+
+    def _max_drawdown_from_pnl(self, pnls: list[float]) -> float:
+        """Max drawdown on a cumulative PnL curve starting at 0.
+
+        Used for per-era drawdown where no per-era equity curve exists; each
+        era's curve is built from that era's trades in chronological order.
+        """
+        peak = 0.0
+        running = 0.0
+        max_dd = 0.0
+        for pnl in pnls:
+            running += pnl
+            if running > peak:
+                peak = running
+            dd = (peak - running) / peak if peak > 0 else 0.0
+            if dd > max_dd:
+                max_dd = dd
+        return max_dd
+
+    def _sharpe_from_pnl(self, pnls: list[float]) -> float:
+        """Sharpe from per-trade PnL as a fraction of initial capital."""
+        if len(pnls) < 2:
+            return 0.0
+        returns = [p / self.initial_capital for p in pnls]
+        if np.std(returns) == 0:
+            return 0.0
+        return float(np.mean(returns) / np.std(returns) * np.sqrt(252))
+
+    def _calculate_metrics(self) -> dict[str, Any]:
+        """Calculate backtest metrics per playbook §6.5."""
+        if not self.closed_trades:
+            return {}
+
+        tl = self._trade_level_metrics(self.closed_trades)
+        return {
+            **tl,
             "max_drawdown": self._calculate_max_drawdown(),
             "sharpe": self._calculate_sharpe(),
             "trades_by_regime": self._trades_by_regime(),
         }
+
+    def _per_era_metrics(
+        self, trades: list[ClosedTrade] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Per-era metrics, each computed only from trades in that era.
+
+        Trades are grouped by the era embedded in their regime tag
+        (``era_<name>_...``). No statistics leak across era boundaries: a
+        trade's PnL contributes only to its own era's bucket, which keeps
+        walk-forward results valid at each era boundary (e.g. the 2026-01-01
+        lot-size change).
+
+        Args:
+            trades: trades to bucket; defaults to ``self.closed_trades``.
+
+        Returns:
+            Dict keyed by era name, each value a metrics dict (trade count,
+            win rate, profit factor, expectancy, max drawdown, Sharpe).
+        """
+        if trades is None:
+            trades = self.closed_trades
+
+        by_era: dict[str, list[ClosedTrade]] = {}
+        for t in trades:
+            era = self._era_from_regime_tag(t.regime_tag)
+            by_era.setdefault(era, []).append(t)
+
+        result: dict[str, dict[str, Any]] = {}
+        for era, era_trades in by_era.items():
+            # Chronological order so drawdown reflects the era's trade sequence.
+            era_trades_sorted = sorted(
+                era_trades, key=lambda t: (t.entry_date, t.exit_date)
+            )
+            tl = self._trade_level_metrics(era_trades_sorted)
+            pnls = [t.net_pnl for t in era_trades_sorted]
+            result[era] = {
+                **tl,
+                "max_drawdown": self._max_drawdown_from_pnl(pnls),
+                "sharpe": self._sharpe_from_pnl(pnls),
+            }
+        return result
 
     def _calculate_max_drawdown(self) -> float:
         """Calculate max drawdown from equity curve."""

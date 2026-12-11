@@ -80,8 +80,7 @@ ignore = [
     "E501",
     "B008",
     "T201",
-    "S101",
-    "S106"
+    "S101"
 ]
 
 [tool.ruff.format]
