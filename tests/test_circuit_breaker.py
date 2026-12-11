@@ -163,8 +163,14 @@ class TestMaxPositionSizePct:
 
 class TestMaxConcentrationPct:
     def test_blocks_same_symbol_concentration(self):
-        engine = make_engine(max_concentration_pct=0.10)  # limit = 100,000 INR
-        engine.open_positions.append(make_position(net_debit=5000.0))
+        engine = make_engine(
+            spec=make_spec(risk_per_trade_pct=0.001),
+            max_position_size_pct=0.10,
+            max_concentration_pct=0.10,
+        )
+        # Existing and candidate positions are each 65,000 INR: both are
+        # individually compliant, but their combined exposure exceeds 100,000 INR.
+        engine.open_positions.append(make_position(net_debit=1000.0))
         engine._get_entry_prices = lambda legs, d: {
             f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
@@ -175,8 +181,8 @@ class TestMaxConcentrationPct:
 
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_concentration_pct"]
         assert skips, "expected max_concentration_pct skip"
-        # Existing 325,000 INR + candidate 650,000 INR = 975,000 INR.
-        assert skips[0]["detail"] == "exposure 975000.00 > limit 100000.00"
+        assert not any(s["reason"] == "max_position_size_pct" for s in engine.skipped_entries)
+        assert skips[0]["detail"] == "exposure 130000.00 > limit 100000.00"
         assert len(engine.open_positions) == 1
 
     def test_allows_within_concentration_limit(self):
