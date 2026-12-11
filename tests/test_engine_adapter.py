@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from atlas.backtest.data_adapter import create_backtest_adapter
-from atlas.backtest.engine import Position, leg_key
+from atlas.backtest.engine import Position, get_era_rule, leg_key
 from atlas.backtest.engine_adapter import AdaptiveBacktestEngine
 from atlas.quant.strategy_spec import (
     LegSpec,
@@ -105,24 +105,25 @@ def make_debit_spread_spec(
 
 
 class TestEngineAdapterCreditSpreadStop:
-    """Test that credit spread stop price is calculated correctly.
+    """Test that credit spread stop price is calculated correctly in net_debit convention.
 
-    Bug: engine_adapter used `net_debit * (1 + stop_loss_pct)` for credit spreads,
-    but net_debit is negative for credit spreads, so stop_price became negative.
-    Since current_value (positive) >= negative stop_price is always true,
-    credit positions stopped out on first evaluation.
-
-    Fix: use `abs(net_debit) * (1 + stop_loss_pct)` for credit spreads,
-    matching the fix in engine.py.
+    Net_debit convention (long - short):
+    - Credit spread: net_debit < 0, stop_price < net_debit (more negative)
+    - Debit spread: net_debit > 0, stop_price < net_debit (less positive)
     """
 
-    def test_credit_spread_stop_price_is_positive(self):
-        """Credit spread stop_price should be positive (buy-back level)."""
+    def test_credit_spread_stop_price_is_negative_in_net_debit_convention(self):
+        """Credit spread stop_price should be negative in net_debit convention.
+
+        In net_debit convention (long - short):
+        - Credit spread has net_debit < 0
+        - Stop triggers when value drops further (more negative)
+        - stop_price = net_debit * (1 + stop_loss_pct) -> negative
+        """
         adapter = create_backtest_adapter(use_mock=True)
         spec = make_credit_spread_spec()
         engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
 
-        # Use internal method to calculate position params
         from atlas.quant.strategy_spec import LegSpec as SpecLeg
 
         legs = [
@@ -155,17 +156,17 @@ class TestEngineAdapterCreditSpreadStop:
         # For credit spread: net_debit should be negative (credit received)
         assert net_debit < 0, f"Credit spread should have negative net_debit, got {net_debit}"
 
-        # stop_price should be POSITIVE (the buy-back level at which to stop)
-        assert stop_price > 0, f"Credit spread stop_price should be positive, got {stop_price}"
+        # stop_price should be NEGATIVE in net_debit convention (more negative = stop)
+        assert stop_price < 0, f"Credit spread stop_price should be negative, got {stop_price}"
 
-        # stop_price = abs(net_debit) * (1 + stop_loss_pct)
-        expected_stop = abs(net_debit) * (1 + spec.stop_loss_pct)
+        # stop_price = net_debit * (1 + stop_loss_pct)
+        expected_stop = net_debit * (1 + spec.stop_loss_pct)
         assert abs(stop_price - expected_stop) < 0.01, (
             f"stop_price {stop_price} != expected {expected_stop}"
         )
 
-    def test_debit_spread_stop_price_is_positive(self):
-        """Debit spread stop_price should be positive (lower value to stop at)."""
+    def test_debit_spread_stop_price_is_positive_in_net_debit_convention(self):
+        """Debit spread stop_price should be positive but less than net_debit."""
         adapter = create_backtest_adapter(use_mock=True)
         spec = make_debit_spread_spec()
         engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
@@ -442,6 +443,300 @@ class TestEngineAdapterCreditSpreadStop:
         assert closed.legs[1]["filled"] is True
         # Each leg was valued at its non-zero exit price.
         assert closed.gross_pnl != 0.0 or closed.net_pnl != 0.0
+
+
+class TestEngineAdapterCreditSpreadExitSign:
+    """Regression tests for issue #95: _check_exit in engine_adapter sums
+    all leg prices without the BUY/SELL sign, so credit spreads stop out
+    immediately and targets never fire.
+
+    FIX: current_value now uses net_debit convention (long - short), same as
+    _close_position and net_debit calculation.
+    - BUY legs: +value, SELL legs: -value
+    - Credit spread: net_debit < 0, profit when current_value increases toward 0
+    - Debit spread: net_debit > 0, profit when current_value increases
+    """
+
+    def make_credit_spread_position(self) -> tuple[Position, dict]:
+        """Create a bear call credit spread position.
+
+        Bear call spread: SELL 24100 CE @ 100, BUY 24200 CE @ 90
+        Net debit = -10 (credit of 10 received)
+        stop_price (net_debit convention) = -10 * (1 + 0.5) = -15
+        target_price (net_debit convention) = -10 * (1 - 0.6) = -4
+        """
+        spec = make_credit_spread_spec()
+        pos = Position(
+            spec=spec,
+            entry_date=date(2026, 1, 5),
+            entry_time=datetime(2026, 1, 5, 9, 15),
+            legs=[
+                {
+                    "strike": 24100.0,
+                    "option_type": "CE",
+                    "action": "SELL",
+                    "entry_price": 100.0,  # Short leg: higher premium (lower strike)
+                    "quantity": 1,
+                    "expiry": date(2026, 1, 13),
+                    "filled": True,
+                },
+                {
+                    "strike": 24200.0,
+                    "option_type": "CE",
+                    "action": "BUY",
+                    "entry_price": 90.0,   # Long leg: lower premium (higher strike)
+                    "quantity": 1,
+                    "expiry": date(2026, 1, 13),
+                    "filled": True,
+                },
+            ],
+            net_debit=-10.0,   # Credit of 10 (long - short = 90 - 100 = -10)
+            max_profit=10.0,
+            max_loss=10.0,
+            stop_price=-15.0,  # net_debit * (1 + stop_loss_pct) = -10 * 1.5 = -15
+            target_price=-4.0, # net_debit * (1 - exit_target_pct) = -10 * 0.4 = -4
+            time_exit_date=date(2026, 1, 11),
+            regime_tag="era_2026_jan_onward",
+            leg_fill_status="both",
+        )
+
+        # Chain data with prices at entry levels: short=100, long=90
+        # current_value = long - short = 90 - 100 = -10 (matches net_debit)
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},  # Short leg ~100
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},   # Long leg ~90
+        }
+        return pos, chain_data
+
+    def make_debit_spread_position(self) -> tuple[Position, dict]:
+        """Create a bull call debit spread position.
+
+        Bull call spread: BUY 24100 CE @ 100, SELL 24200 CE @ 90
+        Net debit = 10 (debit of 10 paid)
+        stop_price = 10 * (1 - 0.5) = 5
+        target_price = 10 + 10 * 0.6 = 16
+        """
+        spec = make_debit_spread_spec()
+        pos = Position(
+            spec=spec,
+            entry_date=date(2026, 1, 5),
+            entry_time=datetime(2026, 1, 5, 9, 15),
+            legs=[
+                {
+                    "strike": 24100.0,
+                    "option_type": "CE",
+                    "action": "BUY",
+                    "entry_price": 100.0,  # Long leg: higher premium (lower strike)
+                    "quantity": 1,
+                    "expiry": date(2026, 1, 13),
+                    "filled": True,
+                },
+                {
+                    "strike": 24200.0,
+                    "option_type": "CE",
+                    "action": "SELL",
+                    "entry_price": 90.0,   # Short leg: lower premium (higher strike)
+                    "quantity": 1,
+                    "expiry": date(2026, 1, 13),
+                    "filled": True,
+                },
+            ],
+            net_debit=10.0,   # Debit of 10 (long - short = 100 - 90 = 10)
+            max_profit=10.0,
+            max_loss=10.0,
+            stop_price=5.0,   # net_debit * (1 - stop_loss_pct) = 10 * 0.5 = 5
+            target_price=16.0,# net_debit + max_profit * exit_target_pct = 10 + 6 = 16
+            time_exit_date=date(2026, 1, 11),
+            regime_tag="era_2026_jan_onward",
+            leg_fill_status="both",
+        )
+
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},  # Long leg ~100
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},   # Short leg ~90
+        }
+        return pos, chain_data
+
+    def test_credit_spread_current_value_is_signed(self):
+        """Credit spread current_value should be net market value (signed, net_debit convention).
+
+        FIXED: current_value = long - short = 90 - 100 = -10 (matches net_debit)
+        - Stop: current_value (-10) <= stop_price (-15)? False -> NO STOP ✓
+        - Target: current_value (-10) >= target_price (-4)? False -> NO TARGET ✓
+        """
+        pos, chain_data = self.make_credit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+
+        assert result is None, (
+            f"Credit spread should not exit on first check with prices at entry levels. "
+            f"Got exit_reason={result[0] if result else None}"
+        )
+
+    def test_credit_spread_stop_triggers_at_buyback_level(self):
+        """Credit spread stop should trigger when current_value <= stop_price (more negative).
+
+        Credit stop_price = -15.
+        If short leg rises to 130 and long leg to 115:
+        current_value = long - short = 115 - 130 = -15 <= stop_price (-15) -> STOP TRIGGERS
+        """
+        pos, _ = self.make_credit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        # Prices that make current_value = -15 (at stop level)
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 129, "ask": 131, "option_type": "CE"},  # Short ~130
+            "24200_CE_2026-01-13": {"bid": 114, "ask": 116, "option_type": "CE"},   # Long ~115
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Stop should trigger at buy-back level"
+        assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
+
+    def test_credit_spread_target_triggers_when_value_rises_toward_zero(self):
+        """Credit spread target should trigger when current_value >= target_price (less negative).
+
+        Credit target_price = -4.
+        If position moves in favor (underlying drops):
+        short leg drops to 60, long leg to 55:
+        current_value = long - short = 55 - 60 = -5 >= target_price (-4)? False, need -4 or higher.
+        short leg drops to 50, long leg to 45:
+        current_value = 45 - 50 = -5... wait, need -4 or higher.
+        short=40, long=35 -> -5. To get -4: short=60, long=56 -> -4.
+        Actually: current_value = long - short. For credit, short > long.
+        To get current_value = -4: short - long = 4, e.g., short=50, long=46 -> -4.
+        """
+        pos, _ = self.make_credit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        # Prices that make current_value = -4 (at target level)
+        # short=50, long=46 -> current_value = 46 - 50 = -4
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 49, "ask": 51, "option_type": "CE"},  # Short ~50
+            "24200_CE_2026-01-13": {"bid": 45, "ask": 47, "option_type": "CE"},   # Long ~46
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Target should trigger when value rises toward zero"
+        assert result[0] == "target", f"Expected target exit, got {result[0]}"
+
+    def test_credit_spread_stop_does_not_trigger_below_buyback_level(self):
+        """Credit spread stop should NOT trigger when current_value > stop_price (less negative).
+
+        Stop at -15. If current_value = -10 (entry), -10 > -15 -> NO STOP.
+        """
+        pos, _ = self.make_credit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        # Prices at entry level: current_value = -10 > stop_price (-15)
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is None, "Stop should NOT trigger below buy-back level"
+
+    def test_debit_spread_current_value_is_signed(self):
+        """Debit spread current_value should be net market value (signed, net_debit convention).
+
+        FIXED: current_value = long - short = 100 - 90 = 10 (matches net_debit)
+        - Stop: current_value (10) <= stop_price (5)? False -> NO STOP ✓
+        - Target: current_value (10) >= target_price (16)? False -> NO TARGET ✓
+        """
+        pos, chain_data = self.make_debit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_debit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+
+        assert result is None, (
+            f"Debit spread should not exit on first check with prices at entry levels. "
+            f"Got exit_reason={result[0] if result else None}"
+        )
+
+    def test_debit_spread_stop_triggers_at_correct_level(self):
+        """Debit spread stop should trigger when current_value <= stop_price."""
+        pos, _ = self.make_debit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_debit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        # Prices that make current_value = 5 (at stop level)
+        # long=60, short=55 -> current_value = 60 - 55 = 5
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 59, "ask": 61, "option_type": "CE"},  # Long ~60
+            "24200_CE_2026-01-13": {"bid": 54, "ask": 56, "option_type": "CE"},   # Short ~55
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Stop should trigger when value drops"
+        assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
+
+    def test_debit_spread_target_triggers_when_value_rises(self):
+        """Debit spread target should trigger when current_value >= target_value.
+
+        Debit target_price = 16.
+        Need long - short >= 16.
+        e.g., long=110, short=90 -> 110 - 90 = 20 >= 16 -> TARGET
+        """
+        pos, _ = self.make_debit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_debit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 109, "ask": 111, "option_type": "CE"},  # Long ~110
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},    # Short ~90
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Target should trigger when spread widens enough"
+        assert result[0] == "target", f"Expected target exit, got {result[0]}"
+
+    def test_close_position_matches_check_exit_convention(self):
+        """Verify _close_position uses the same sign convention as fixed _check_exit."""
+        pos, chain_data = self.make_credit_spread_position()
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        mid1 = (chain_data["24100_CE_2026-01-13"]["bid"] + chain_data["24100_CE_2026-01-13"]["ask"]) / 2  # 90
+        mid2 = (chain_data["24200_CE_2026-01-13"]["bid"] + chain_data["24200_CE_2026-01-13"]["ask"]) / 2  # 100
+
+        exit_prices = {"24100_CE_2026-01-13": mid1, "24200_CE_2026-01-13": mid2}
+
+        closed = engine._close_position(pos, "target", datetime(2026, 1, 10, 15, 30), exit_prices)
+
+        # Gross P&L should be 0 (exited at entry prices)
+        assert closed.gross_pnl == 0.0, f"Gross P&L should be 0 at entry prices, got {closed.gross_pnl}"
 
 
 if __name__ == "__main__":
