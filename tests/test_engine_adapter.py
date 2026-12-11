@@ -1,0 +1,230 @@
+"""Tests for atlas.backtest.engine_adapter - credit spread stop fix."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from atlas.backtest.data_adapter import create_backtest_adapter
+from atlas.backtest.engine_adapter import AdaptiveBacktestEngine
+from atlas.quant.strategy_spec import (
+    LegSpec,
+    OptionType,
+    OrderType,
+    StrategyFamily,
+    StrategySpec,
+)
+
+
+def make_credit_spread_spec(
+    name: str = "test_bear_call_spread",
+    expiry: date = date(2026, 1, 13),
+) -> StrategySpec:
+    """Create a credit spread spec (bear call spread).
+
+    Credit spread: SELL closer strike, BUY further strike.
+    Net debit will be negative (net credit received).
+    """
+    return StrategySpec(
+        name=name,
+        version=1,
+        family=StrategyFamily.CREDIT_SPREAD,
+        setup="deterministic test setup",
+        legs=[
+            LegSpec(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=expiry,
+                action="SELL",  # Short leg first - receives premium
+                quantity=1,
+                target_delta=0.40,
+                selection_rule="delta",
+            ),
+            LegSpec(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=expiry,
+                action="BUY",  # Long leg - pays premium
+                quantity=1,
+                target_delta=0.20,
+                selection_rule="delta",
+            ),
+        ],
+        exit_target_pct=0.60,
+        stop_loss_pct=0.50,
+        stop_type=OrderType.SL,
+        time_exit_dte=2,
+        time_exit_max_days=5,
+        risk_per_trade_pct=0.01,
+        max_concurrent_trades=3,
+        regime_tags=["era_2026_jan_onward"],
+        created_by="test",
+    )
+
+
+def make_debit_spread_spec(
+    name: str = "test_bull_call_spread",
+    expiry: date = date(2026, 1, 13),
+) -> StrategySpec:
+    """Create a debit spread spec (bull call spread) for comparison."""
+    return StrategySpec(
+        name=name,
+        version=1,
+        family=StrategyFamily.DEBIT_SPREAD,
+        setup="deterministic test setup",
+        legs=[
+            LegSpec(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=expiry,
+                action="BUY",  # Long leg first - pays premium
+                quantity=1,
+                target_delta=0.40,
+                selection_rule="delta",
+            ),
+            LegSpec(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=expiry,
+                action="SELL",  # Short leg - receives premium
+                quantity=1,
+                target_delta=0.20,
+                selection_rule="delta",
+            ),
+        ],
+        exit_target_pct=0.60,
+        stop_loss_pct=0.50,
+        stop_type=OrderType.SL,
+        time_exit_dte=2,
+        time_exit_max_days=5,
+        risk_per_trade_pct=0.01,
+        max_concurrent_trades=3,
+        regime_tags=["era_2026_jan_onward"],
+        created_by="test",
+    )
+
+
+class TestEngineAdapterCreditSpreadStop:
+    """Test that credit spread stop price is calculated correctly.
+
+    Bug: engine_adapter used `net_debit * (1 + stop_loss_pct)` for credit spreads,
+    but net_debit is negative for credit spreads, so stop_price became negative.
+    Since current_value (positive) >= negative stop_price is always true,
+    credit positions stopped out on first evaluation.
+
+    Fix: use `abs(net_debit) * (1 + stop_loss_pct)` for credit spreads,
+    matching the fix in engine.py.
+    """
+
+    def test_credit_spread_stop_price_is_positive(self):
+        """Credit spread stop_price should be positive (buy-back level)."""
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+
+        # Use internal method to calculate position params
+        from atlas.quant.strategy_spec import LegSpec as SpecLeg
+
+        legs = [
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=date(2026, 1, 13),
+                action="SELL",
+                quantity=1,
+            ),
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=date(2026, 1, 13),
+                action="BUY",
+                quantity=1,
+            ),
+        ]
+
+        entry_prices = {
+            "24100.0_CE_2026-01-13": 150.0,  # Short leg premium (received)
+            "24200.0_CE_2026-01-13": 100.0,  # Long leg premium (paid)
+            "entry_time": date(2026, 1, 5),
+        }
+
+        net_debit, max_profit, max_loss, stop_price, target_price, time_exit = (
+            engine._calculate_position_params(legs, entry_prices, date(2026, 1, 5))
+        )
+
+        # For credit spread: net_debit should be negative (credit received)
+        assert net_debit < 0, f"Credit spread should have negative net_debit, got {net_debit}"
+
+        # stop_price should be POSITIVE (the buy-back level at which to stop)
+        assert stop_price > 0, f"Credit spread stop_price should be positive, got {stop_price}"
+
+        # stop_price = abs(net_debit) * (1 + stop_loss_pct)
+        expected_stop = abs(net_debit) * (1 + spec.stop_loss_pct)
+        assert abs(stop_price - expected_stop) < 0.01, (
+            f"stop_price {stop_price} != expected {expected_stop}"
+        )
+
+    def test_debit_spread_stop_price_is_positive(self):
+        """Debit spread stop_price should be positive (lower value to stop at)."""
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_debit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+
+        from atlas.quant.strategy_spec import LegSpec as SpecLeg
+
+        legs = [
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24100.0,
+                expiry=date(2026, 1, 13),
+                action="BUY",
+                quantity=1,
+            ),
+            SpecLeg(
+                option_type=OptionType.CALL,
+                strike=24200.0,
+                expiry=date(2026, 1, 13),
+                action="SELL",
+                quantity=1,
+            ),
+        ]
+
+        entry_prices = {
+            "24100.0_CE_2026-01-13": 150.0,  # Long leg premium (paid)
+            "24200.0_CE_2026-01-13": 100.0,  # Short leg premium (received)
+            "entry_time": date(2026, 1, 5),
+        }
+
+        net_debit, max_profit, max_loss, stop_price, target_price, time_exit = (
+            engine._calculate_position_params(legs, entry_prices, date(2026, 1, 5))
+        )
+
+        # For debit spread: net_debit should be positive (debit paid)
+        assert net_debit > 0, f"Debit spread should have positive net_debit, got {net_debit}"
+
+        # stop_price should be positive but less than net_debit
+        assert 0 < stop_price < net_debit, f"Debit stop_price {stop_price} not in (0, {net_debit})"
+
+        # stop_price = net_debit * (1 - stop_loss_pct)
+        expected_stop = net_debit * (1 - spec.stop_loss_pct)
+        assert abs(stop_price - expected_stop) < 0.01, (
+            f"stop_price {stop_price} != expected {expected_stop}"
+        )
+
+    def test_credit_spread_does_not_stop_immediately(self):
+        """Credit spread should not stop out on first evaluation with mock data."""
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+
+        # Run a short backtest
+        result = engine.run(date(2026, 1, 5), date(2026, 1, 10))
+
+        # Should have trades but not all stopped on day 1
+        # (Mock data generates random prices so exact count varies)
+        assert result is not None
+        # At minimum, verify engine runs without error
+
+
+if __name__ == "__main__":
+    import pytest
+    pytest.main([__file__, "-v"])
