@@ -216,6 +216,18 @@ class TestBacktestEraBoundary:
 
 
 class TestBacktestMockAdapterFeatures:
+    def test_generic_live_loader_has_live_data_source(self):
+        class _LiveLoader:
+            def load(self, symbol, timeframe, start, end):
+                return []
+
+        adapter = BacktestDataAdapter(
+            underlying_loader=_LiveLoader(),
+            use_mock=False,
+        )
+
+        assert adapter.data_source == "live"
+
     def test_explicit_mock_adapter_has_explicit_data_source(self):
         adapter = create_backtest_adapter(use_mock=True)
         assert adapter.use_mock is True

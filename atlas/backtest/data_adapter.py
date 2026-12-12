@@ -42,6 +42,7 @@ class BacktestDataAdapter:
         reference_data: ReferenceDataManager | None = None,
         option_chain_collector: OptionChainCollector | None = None,
         use_mock: bool = False,
+        data_source: str | None = None,
     ):
         """
         Args:
@@ -50,15 +51,21 @@ class BacktestDataAdapter:
             reference_data: ReferenceDataManager for contract master, expiries, lot sizes
             option_chain_collector: OptionChainCollector for live snapshots
             use_mock: If True, return mock data for testing
+            data_source: Explicit provenance label for the underlying data source
         """
         self.underlying_loader = underlying_loader
         self.storage = storage or get_storage()
         self.reference_data = reference_data or get_reference_manager()
         self.option_chain_collector = option_chain_collector
         self.use_mock = use_mock
-        self.data_source = (
-            "mock" if use_mock else ("fyers" if underlying_loader else "unconfigured")
-        )
+        if data_source is not None:
+            self.data_source = data_source
+        elif use_mock:
+            self.data_source = "mock"
+        elif underlying_loader is not None:
+            self.data_source = "live"
+        else:
+            self.data_source = "unconfigured"
 
         # Cache for option chain data
         self._chain_cache: dict[str, dict] = {}
@@ -391,6 +398,7 @@ def create_backtest_adapter(
         underlying_loader=underlying_loader,
         option_chain_collector=option_chain_collector,
         use_mock=use_mock or underlying_loader is None,
+        data_source="mock" if (use_mock or underlying_loader is None) else "fyers",
     )
 
 
