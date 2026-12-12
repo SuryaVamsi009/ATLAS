@@ -42,6 +42,11 @@ jobs:
         id: scan
         run: |
           python scripts/daily_market_scan.py
+          report_file="market-scan/$(TZ=Asia/Kolkata date +%F)-gitcop-neo-market-scan.md"
+          if [ ! -s "$report_file" ]; then
+            echo "::error::Market scan did not produce a non-empty report at $report_file"
+            exit 1
+          fi
 
       - name: Commit and push report
         run: |
