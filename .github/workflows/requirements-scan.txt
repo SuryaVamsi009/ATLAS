@@ -1,18 +1,40 @@
 # Pinned dependencies for daily-market-scan.yml workflow
-# Generated with: pip download --no-deps --platform manylinux2014_x86_64 --python-version 3.11 --only-binary :all: <packages>
-# Hashes verified for ubuntu-latest (x86_64) GitHub Actions runners
+# Generated with: pip download --platform manylinux2014_x86_64 --python-version 3.11 --only-binary :all: requests==2.32.3 beautifulsoup4==4.13.4 lxml==5.4.0 python-dateutil==2.9.0 pytz==2026.6
+# Hashes verified for ubuntu-latest (x86_64) GitHub Actions runners (Python 3.11)
+# Includes full transitive closure for --require-hashes compliance
 
 requests==2.32.3 \
     --hash=sha256:41c1576e09f429d8f841b1143f51754df46557f6eb229605898a79b98c311db4
 
+charset-normalizer==3.5.3 \
+    --hash=sha256:2a6f937e0b70133d1f826d0a253331b6fe1a4c874808cc12e16f2fb8177042f4
+
+idna==3.22 \
+    --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+
+urllib3==2.8.0 \
+    --hash=sha256:dcdcefdaf12b526b29d6ee36803cefd2881fe1a8d5cd6f7f569c28b4b4f898b7
+
+certifi==2026.11.20 \
+    --hash=sha256:2f5e8e14d13ccc514b65875415b7f12854b01864f84455c2afc75b66c17f80d4
+
 beautifulsoup4==4.13.4 \
     --hash=sha256:9bbbb14bfde9d79f38b8cd5f8c7c85f4b8f2523190ebed90e950a8dea4cb1c4b
+
+soupsieve==2.10 \
+    --hash=sha256:8596eb8967d744174820280fa62b4542a2e955bfaccca73ed8a13c6eb8e9b502
+
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
 
 lxml==5.4.0 \
     --hash=sha256:0cef4feae82709eed352cd7e97ae062ef6ae9c7b5dbe3663f104cd2c0e8d94ba
 
 python-dateutil==2.9.0 \
     --hash=sha256:42d4ccc449acb129f8e4ea841dcd0e446c4356747026d6e03b404659128a1e28
+
+six==1.17.0 \
+    --hash=sha256:cb514bebb7be30e172d571b0e5035990437dd202f3c9f6e911d9406254151b92
 
 pytz==2026.6 \
     --hash=sha256:b93872618f84606ccd8ddceb564e27541d9949fd7e15032fefbd90c46080b9ef

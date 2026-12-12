@@ -70,17 +70,17 @@ jobs:
       contents: write
 
     steps:
-      - name: Download scan report artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
-        with:
-          name: market-scan-report
-          path: market-scan/
-
       - name: Checkout repository (with write token)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
+
+      - name: Download scan report artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: market-scan-report
+          path: market-scan/
 
       - name: Commit and push report
         run: |
