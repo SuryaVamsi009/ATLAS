@@ -174,9 +174,9 @@ class AdaptiveBacktestEngine:
             price = current_prices.get(key, 0)
             leg_value = price * leg["quantity"]
             if leg["action"] == "BUY":
-                current_value += leg_value   # Long leg: positive (asset value)
+                current_value += leg_value  # Long leg: positive (asset value)
             else:
-                current_value -= leg_value   # Short leg: negative (liability)
+                current_value -= leg_value  # Short leg: negative (liability)
 
         is_debit = pos.net_debit > 0
 
@@ -270,7 +270,9 @@ class AdaptiveBacktestEngine:
                     "strike": leg.strike,
                     "option_type": leg.option_type.value,
                     "action": leg.action,
-                    "entry_price": entry_prices.get(leg_key(leg.strike, leg.option_type.value, leg.expiry), 0),
+                    "entry_price": entry_prices.get(
+                        leg_key(leg.strike, leg.option_type.value, leg.expiry), 0
+                    ),
                     "quantity": leg.quantity * lots,
                     "expiry": leg.expiry,
                 }
