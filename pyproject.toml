@@ -29,12 +29,14 @@ dependencies = [
     "pyyaml>=6.0",
     "pandas>=2.0.0",
     "numpy>=1.24.0",
+    "scipy>=1.18.0",
     "yfinance>=0.2.0",
     "fyers-apiv3>=3.0.0",
     "vollib>=1.0.11",
     "py_vollib_vectorized>=0.1.1",
     "duckdb>=1.0.0",
-    "python-dotenv>=1.0.0"
+    "python-dotenv>=1.0.0",
+    "websockets>=17.4.0"
 ]
 
 [project.optional-dependencies]
