@@ -441,8 +441,62 @@ class TestEngineAdapterCreditSpreadStop:
         assert len(closed.legs) == 2
         assert closed.legs[0]["filled"] is True
         assert closed.legs[1]["filled"] is True
+
         # Each leg was valued at its non-zero exit price.
         assert closed.gross_pnl != 0.0 or closed.net_pnl != 0.0
+
+    def test_close_position_records_days_to_expiry_at_entry(self):
+    # Issue #158: dte_at_entry was hardcoded to 0. Entry 2026-01-05,
+        # nearest leg expiry 2026-01-13, so DTE at entry is 8 days.
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_debit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(date(2026, 1, 5))
+
+        expiry = date(2026, 1, 13)
+        trade_date = date(2026, 1, 5)
+        position = Position(
+            spec=spec,
+            entry_date=trade_date,
+            entry_time=datetime.combine(trade_date, datetime.min.time()),
+            legs=[
+                {
+                    "strike": 24100.0,
+                    "option_type": "CE",
+                    "action": "BUY",
+                    "entry_price": 100.0,
+                    "quantity": 1,
+                    "expiry": expiry,
+                    "filled": True,
+                },
+                {
+                    "strike": 24200.0,
+                    "option_type": "CE",
+                    "action": "SELL",
+                    "entry_price": 90.0,
+                    "quantity": 1,
+                    "expiry": expiry,
+                    "filled": True,
+                },
+            ],
+            net_debit=10.0,
+            max_profit=10.0,
+            max_loss=10.0,
+            stop_price=0.0,
+            target_price=0.0,
+            time_exit_date=trade_date,
+            regime_tag="era_2026_jan_onward",
+            leg_fill_status="both",
+        )
+        exit_prices = {
+            leg_key(24100.0, "CE", expiry): 100.0,
+            leg_key(24200.0, "CE", expiry): 90.0,
+        }
+        closed = engine._close_position(
+            position, "time", datetime(2026, 1, 10, 15, 30), exit_prices
+        )
+        assert closed.dte_at_entry == 8
+
 
 
 class TestEngineAdapterCreditSpreadExitSign:
