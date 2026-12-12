@@ -1,0 +1,45 @@
+{
+  "timestamp": "2026-11-29T14:48:21.515105",
+  "signals": [
+    {
+      "symbol": "RELIANCE.NS",
+      "strategies": {
+        "vwap_reversion": {
+          "direction": "LONG",
+          "conviction": 0.55,
+          "reason": "Bullish trend + RSI above 50"
+        }
+      }
+    },
+    {
+      "symbol": "TCS.NS",
+      "strategies": {
+        "vwap_reversion": {
+          "direction": "LONG",
+          "conviction": 0.55,
+          "reason": "Bullish trend + RSI above 50"
+        }
+      }
+    },
+    {
+      "symbol": "HDFCBANK.NS",
+      "strategies": {
+        "vwap_reversion": {
+          "direction": "LONG",
+          "conviction": 0.55,
+          "reason": "Bullish trend + RSI above 50"
+        }
+      }
+    },
+    {
+      "symbol": "INFY.NS",
+      "strategies": {
+        "vwap_reversion": {
+          "direction": "LONG",
+          "conviction": 0.55,
+          "reason": "Bullish trend + RSI above 50"
+        }
+      }
+    }
+  ]
+}

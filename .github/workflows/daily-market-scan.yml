@@ -1,3 +1,11 @@
+# SCOPE BOUNDARY (security): This workflow is scoped strictly to market-scan/ outputs.
+# - The `contents: write` permission and `git add -f market-scan/` only ever touch
+#   files under market-scan/ (daily scan reports). Backtest/engine source files
+#   (atlas/backtest/*, atlas/quant/*, scripts/*) are never read, written, or
+#   committed by this workflow.
+# - The commit message ends with `[skip ci]` so the push does not self-trigger
+#   another workflow run, preventing a self-triggering CI loop.
+#
 name: Daily Market Scan (9 AM IST)
 
 on:
