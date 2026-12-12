@@ -42,18 +42,23 @@ jobs:
         id: scan
         run: |
           python scripts/daily_market_scan.py
+          report_file="market-scan/$(TZ=Asia/Kolkata date +%F)-gitcop-neo-market-scan.md"
+          if [ ! -s "$report_file" ]; then
+            echo "::error::Market scan did not produce a non-empty report at $report_file"
+            exit 1
+          fi
 
       - name: Commit and push report
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           
-          # Check if there are changes — git status --porcelain also catches
-          # new untracked report files, which git diff --quiet misses
-          if [ -z "$(git status --porcelain)" ]; then
+          # Reports are ignored by .gitignore, so stage them before checking
+          # whether the generated report changed.
+          git add -f market-scan/
+          if git diff --cached --quiet; then
             echo "No changes to commit"
           else
-            git add -f market-scan/
             git commit -m "chore: daily market scan $(date +%F) [skip ci]"
             git push
           fi
