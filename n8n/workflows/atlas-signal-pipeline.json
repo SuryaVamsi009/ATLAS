@@ -1,0 +1,234 @@
+{
+  "name": "ATLAS Signal Pipeline",
+  "nodes": [
+    {
+      "id": "ca914567-7846-4732-abbd-7fe50b6c2c22",
+      "name": "Schedule 9:00 IST (Mon\u2013Fri)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        200
+      ],
+      "parameters": {
+        "rules": [
+          {
+            "mode": "cron",
+            "cronExpression": "30 3 * * 1-5",
+            "timezone": "UTC"
+          }
+        ],
+        "options": {}
+      }
+    },
+    {
+      "id": "2682f8e2-1d35-47c6-9674-0291a14d2642",
+      "name": "Manual execute",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        400
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8080097b-af1d-4216-8810-c1408edf3642",
+      "name": "1 \u25b8 collect_data.py",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        450,
+        300
+      ],
+      "parameters": {
+        "authentication": "none",
+        "requestMethod": "POST",
+        "url": "http://127.0.0.1:8765/collect_data",
+        "responseFormat": "json",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": {}
+      }
+    },
+    {
+      "id": "cf308e5f-fa6b-4814-a489-6d9656dc3a10",
+      "name": "2 \u25b8 compute_features.py",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "authentication": "none",
+        "requestMethod": "POST",
+        "url": "http://127.0.0.1:8765/compute_features",
+        "responseFormat": "json",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.stdout }}"
+      }
+    },
+    {
+      "id": "34209314-1598-44fc-9744-a354dd0b8cea",
+      "name": "3 \u25b8 rank_signals.py",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        950,
+        300
+      ],
+      "parameters": {
+        "authentication": "none",
+        "requestMethod": "POST",
+        "url": "http://127.0.0.1:8765/rank_signals",
+        "responseFormat": "json",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.stdout }}"
+      }
+    },
+    {
+      "id": "d3c61ba8-7831-4cf0-8c1a-fe498665a95a",
+      "name": "4 \u25b8 publish_scan.py",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        300
+      ],
+      "parameters": {
+        "authentication": "none",
+        "requestMethod": "POST",
+        "url": "http://127.0.0.1:8765/publish_scan",
+        "responseFormat": "json",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.stdout }}"
+      }
+    },
+    {
+      "id": "25621f3a-e43e-42cc-8861-f801d8632715",
+      "name": "5 \u25b8 run summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        1450,
+        300
+      ],
+      "parameters": {
+        "values": [
+          {
+            "name": "signalsCount",
+            "type": "number",
+            "value": 0,
+            "setup": {
+              "typeMapping": {
+                "value:automation": {
+                  "value": "{{ JSON.parse($('3 \u25b8 rank_signals.py').item.json.stdout).signals.length }}"
+                }
+              }
+            }
+          },
+          {
+            "name": "executionId",
+            "type": "string",
+            "value": "{{ $execution.id }}"
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "value": "completed"
+          }
+        ],
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Schedule 9:00 IST (Mon\u2013Fri)": {
+      "main": [
+        [
+          {
+            "node": "1 \u25b8 collect_data.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual execute": {
+      "main": [
+        [
+          {
+            "node": "1 \u25b8 collect_data.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1 \u25b8 collect_data.py": {
+      "main": [
+        [
+          {
+            "node": "2 \u25b8 compute_features.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2 \u25b8 compute_features.py": {
+      "main": [
+        [
+          {
+            "node": "3 \u25b8 rank_signals.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3 \u25b8 rank_signals.py": {
+      "main": [
+        [
+          {
+            "node": "4 \u25b8 publish_scan.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4 \u25b8 publish_scan.py": {
+      "main": [
+        [
+          {
+            "node": "5 \u25b8 run summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionDataSave": "all",
+    "executionDataSaveOnError": "all",
+    "timezone": "UTC"
+  },
+  "id": "c5cbf792-fc70-4fb8-bbe0-6dcbe967f478",
+  "active": true,
+  "versionId": "277881ef-8ae2-4e9d-b67e-fdc37360e1c3",
+  "triggerCount": 0
+}

@@ -32,7 +32,7 @@ ENTRY_DATE = date(2026, 1, 5)
 EXPIRY = date(2026, 1, 13)
 
 
-def make_spec() -> StrategySpec:
+def make_spec(risk_per_trade_pct: float = 0.01) -> StrategySpec:
     return StrategySpec(
         name="cb_spec",
         version=1,
@@ -54,7 +54,7 @@ def make_spec() -> StrategySpec:
         stop_type=OrderType.SL,
         time_exit_dte=2,
         time_exit_max_days=5,
-        risk_per_trade_pct=0.01,
+        risk_per_trade_pct=risk_per_trade_pct,
         max_concurrent_trades=3,
         regime_tags=["era_2026_jan_onward"],
         created_by="test",
@@ -124,41 +124,86 @@ class TestDefaultsPermissive:
 
 class TestMaxPositionSizePct:
     def test_blocks_oversized_position(self):
-        engine = make_engine(max_position_size_pct=0.0001)  # limit = 100 INR
+        engine = make_engine(max_position_size_pct=0.10)  # limit = 100,000 INR
         engine._get_entry_prices = lambda legs, d: {
             leg_key(leg.strike, leg.option_type.value, leg.expiry): 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
+
         engine._process_entries(ENTRY_DATE, "NIFTY", [])
+
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_position_size_pct"]
         assert skips, "expected max_position_size_pct skip"
         assert skips[0]["symbol"] == "NIFTY"
+        # 100 premium points * 100 lots * 65 units/lot = 650,000 INR.
+        assert skips[0]["detail"] == ("position_capital 650000.00 > limit 100000.00")
+        assert engine.open_positions == []
 
     def test_allows_within_limit(self):
-        engine = make_engine(max_position_size_pct=1.0)
+        engine = make_engine(
+            spec=make_spec(risk_per_trade_pct=0.001),
+            max_position_size_pct=0.10,
+        )
         engine._get_entry_prices = lambda legs, d: {
             leg_key(leg.strike, leg.option_type.value, leg.expiry): 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
+
         engine._process_entries(ENTRY_DATE, "NIFTY", [])
+
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_position_size_pct"]
         assert not skips
+        assert len(engine.open_positions) == 1
+        # 100 premium points * 10 lots * 65 units/lot = 65,000 INR.
+        assert engine.open_positions[0].legs[0]["quantity"] == 10
+        assert engine._symbol_exposure("NIFTY") == 65_000.0
 
 
 class TestMaxConcentrationPct:
     def test_blocks_same_symbol_concentration(self):
-        engine = make_engine(max_concentration_pct=0.0001)  # tiny limit
-        engine.open_positions.append(make_position(net_debit=5000.0))
+        engine = make_engine(
+            spec=make_spec(risk_per_trade_pct=0.001),
+            max_position_size_pct=0.10,
+            max_concentration_pct=0.10,
+        )
+        # Existing and candidate positions are each 65,000 INR: both are
+        # individually compliant, but their combined exposure exceeds 100,000 INR.
+        engine.open_positions.append(make_position(net_debit=1000.0))
         engine._get_entry_prices = lambda legs, d: {
             leg_key(leg.strike, leg.option_type.value, leg.expiry): 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
+
         engine._process_entries(ENTRY_DATE, "NIFTY", [])
+
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_concentration_pct"]
         assert skips, "expected max_concentration_pct skip"
+        assert not any(s["reason"] == "max_position_size_pct" for s in engine.skipped_entries)
+        assert skips[0]["detail"] == "exposure 130000.00 > limit 100000.00"
+        assert len(engine.open_positions) == 1
+
+    def test_allows_within_concentration_limit(self):
+        engine = make_engine(
+            spec=make_spec(risk_per_trade_pct=0.001),
+            max_concentration_pct=0.10,
+        )
+        engine.open_positions.append(make_position(net_debit=100.0))
+        engine._get_entry_prices = lambda legs, d: {
+            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
+        }
+        engine._check_liquidity = lambda legs, d: True
+        engine._calculate_entry_costs = lambda p: 0.0
+
+        engine._process_entries(ENTRY_DATE, "NIFTY", [])
+
+        skips = [s for s in engine.skipped_entries if s["reason"] == "max_concentration_pct"]
+        assert not skips
+        assert len(engine.open_positions) == 2
+        # Existing 6,500 INR + candidate 65,000 INR = 71,500 INR.
+        assert engine._symbol_exposure("NIFTY") == 71_500.0
 
 
 class TestMaxConcurrentPositions:
