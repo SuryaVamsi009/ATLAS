@@ -441,7 +441,6 @@ class TestEngineAdapterCreditSpreadStop:
         assert len(closed.legs) == 2
         assert closed.legs[0]["filled"] is True
         assert closed.legs[1]["filled"] is True
-
         # Each leg was valued at its non-zero exit price.
         assert closed.gross_pnl != 0.0 or closed.net_pnl != 0.0
 
@@ -496,7 +495,6 @@ class TestEngineAdapterCreditSpreadStop:
             position, "time", datetime(2026, 1, 10, 15, 30), exit_prices
         )
         assert closed.dte_at_entry == 8
-
 
 
 class TestEngineAdapterCreditSpreadExitSign:
