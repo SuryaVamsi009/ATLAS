@@ -2,9 +2,9 @@ name: CI (pytest)
 
 on:
   push:
-    branches: [Mark-2]
+    branches: [main, Mark-2]
   pull_request:
-    branches: [Mark-2]
+    branches: [main, Mark-2]
 
 permissions:
   contents: read
