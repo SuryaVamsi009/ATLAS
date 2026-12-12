@@ -9,15 +9,19 @@ Connects the backtest engine to the ATLAS data layer:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
 from atlas.backtest.engine import BacktestBar, leg_key
 from atlas.quant.data import DataLoader
-from atlas.quant.fyers_loader import FyersLoader
+from atlas.quant.fyers_loader import FyersDataUnavailableError, FyersLoader
 from atlas.quant.option_chain import OptionChainCollector
 from atlas.quant.reference_data import ReferenceDataManager, get_reference_manager
 from atlas.quant.storage import StorageManager, get_storage
+
+logger = logging.getLogger(__name__)
+
 
 # ---------------------------------------------------------------------------
 # Data Adapter
@@ -34,6 +38,7 @@ class BacktestDataAdapter:
         reference_data: ReferenceDataManager | None = None,
         option_chain_collector: OptionChainCollector | None = None,
         use_mock: bool = False,
+        data_source: str | None = None,
     ):
         """
         Args:
@@ -42,12 +47,21 @@ class BacktestDataAdapter:
             reference_data: ReferenceDataManager for contract master, expiries, lot sizes
             option_chain_collector: OptionChainCollector for live snapshots
             use_mock: If True, return mock data for testing
+            data_source: Explicit provenance label for the underlying data source
         """
         self.underlying_loader = underlying_loader
         self.storage = storage or get_storage()
         self.reference_data = reference_data or get_reference_manager()
         self.option_chain_collector = option_chain_collector
         self.use_mock = use_mock
+        if data_source is not None:
+            self.data_source = data_source
+        elif use_mock:
+            self.data_source = "mock"
+        elif underlying_loader is not None:
+            self.data_source = "live"
+        else:
+            self.data_source = "unconfigured"
 
         # Cache for option chain data
         self._chain_cache: dict[str, dict] = {}
@@ -60,8 +74,12 @@ class BacktestDataAdapter:
         end: date,
     ) -> list[BacktestBar]:
         """Load underlying bars (e.g., NIFTY index)."""
-        if self.use_mock or self.underlying_loader is None:
+        if self.use_mock:
             return self._mock_underlying_bars(symbol, timeframe, start, end)
+        if self.underlying_loader is None:
+            raise RuntimeError(
+                "Live underlying data was requested, but no data loader is configured"
+            )
 
         raw_bars = self.underlying_loader.load(
             symbol,
@@ -69,6 +87,11 @@ class BacktestDataAdapter:
             datetime.combine(start, datetime.min.time()),
             datetime.combine(end, datetime.min.time()),
         )
+        if not raw_bars:
+            raise FyersDataUnavailableError(
+                f"Live underlying data returned no bars for {symbol} "
+                f"between {start.isoformat()} and {end.isoformat()}"
+            )
         return self._raw_to_bars(raw_bars, symbol)
 
     def load_option_chain(
@@ -103,19 +126,18 @@ class BacktestDataAdapter:
         if cache_key in self._chain_cache:
             return self._chain_cache[cache_key]
 
-        if self.use_mock or self.option_chain_collector is None:
+        if self.use_mock:
             chain = self._mock_option_chain(underlying, expiry, trade_date)
         else:
-            # Try to load from storage first. StorageManager does not expose
-            # read_option_chain yet (see issue #72); guard against it so
-            # backtesting keeps working instead of crashing with AttributeError.
             chain = {}
             if hasattr(self.storage, "read_option_chain"):
                 chain = self.storage.read_option_chain(underlying, trade_date, expiry) or {}
             if not chain:
-                # Collect live (for paper trading) - collect_once returns count, not chain
-                # Fall back to mock for backtesting
-                chain = self._mock_option_chain(underlying, expiry, trade_date)
+                raise RuntimeError(
+                    "No stored or live option-chain snapshot is available for "
+                    f"{underlying} expiry {expiry.isoformat()} on "
+                    f"{trade_date.isoformat()}; refusing to substitute synthetic mock data"
+                )
 
         self._chain_cache[cache_key] = chain
         return chain
@@ -366,13 +388,17 @@ def create_backtest_adapter(
             underlying_loader = FyersLoader(cache_dir=cache_dir)
             # OptionChainCollector requires output_dir, not a loader.
             # For backtesting, we use mock option chains.
-        except Exception:
-            pass  # Fall back to mock
+        except Exception as exc:
+            logger.exception("Could not initialize Fyers live data for use_fyers=True")
+            raise FyersDataUnavailableError(
+                "Live Fyers data was requested, but initialization failed"
+            ) from exc
 
     return BacktestDataAdapter(
         underlying_loader=underlying_loader,
         option_chain_collector=option_chain_collector,
         use_mock=use_mock or underlying_loader is None,
+        data_source="mock" if (use_mock or underlying_loader is None) else "fyers",
     )
 
 
@@ -387,6 +413,7 @@ def make_data_loader(adapter: BacktestDataAdapter) -> Callable:
     def loader(symbol: str, timeframe: str, start: date, end: date) -> list[BacktestBar]:
         return adapter.load_underlying_bars(symbol, timeframe, start, end)
 
+    loader.data_source = adapter.data_source  # type: ignore[attr-defined]
     return loader
 
 

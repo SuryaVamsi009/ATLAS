@@ -25,6 +25,10 @@ load_dotenv(Path(__file__).parent.parent.parent / ".env")
 # Suppress warnings
 warnings.filterwarnings("ignore", category=FutureWarning)
 
+
+class FyersDataUnavailableError(RuntimeError):
+    """Raised when live Fyers historical data cannot be retrieved."""
+
 # Try to import fyers_apiv3
 try:
     from fyers_apiv3 import fyers_model
@@ -164,10 +168,10 @@ class FyersLoader(DataLoader):
             )
 
             if result.get("s") != "ok" or "candles" not in result:
-                print(
-                    f"Error fetching data for {symbol} {timeframe}: {result.get('message', 'Unknown error')}"
+                message = result.get("message", "Unknown Fyers API error")
+                raise FyersDataUnavailableError(
+                    f"Fyers historical data unavailable for {symbol} {timeframe}: {message}"
                 )
-                return []
 
             bars = []
             for candle in result["candles"]:
@@ -191,8 +195,11 @@ class FyersLoader(DataLoader):
             return bars
 
         except Exception as e:
-            print(f"Error fetching data for {symbol} {timeframe}: {e}")
-            return []
+            if isinstance(e, FyersDataUnavailableError):
+                raise
+            raise FyersDataUnavailableError(
+                f"Fyers historical data request failed for {symbol} {timeframe}: {e}"
+            ) from e
 
     def get_available_symbols(self) -> list[str]:
         """Get list of available symbols (Nifty 50 + indices)."""

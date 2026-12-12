@@ -308,6 +308,7 @@ class BacktestResult:
     data_end: date
     era_rules_used: list[str]
     config_hash: str
+    data_source: str = "unknown"
     trades: list[ClosedTrade] = field(default_factory=list)
     equity_curve: list[tuple[date, float]] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
@@ -359,6 +360,7 @@ class BacktestEngine:
     ):
         self.spec = spec
         self.data_loader = data_loader
+        self.data_source = getattr(data_loader, "data_source", "unknown")
         self.cost_config = cost_config
         self.initial_capital = initial_capital
         self.random_seed = random_seed
@@ -403,6 +405,11 @@ class BacktestEngine:
         underlying_bars = self.data_loader(
             underlying_symbol, "1d", start_date, end_date + timedelta(days=30)
         )
+        if not underlying_bars and self.data_source in {"live", "fyers", "unconfigured"}:
+            raise RuntimeError(
+                f"No underlying market data available for {underlying_symbol} "
+                f"between {start_date.isoformat()} and {end_date.isoformat()}"
+            )
 
         # Load option chain data for all relevant expiries/strikes
         # In practice, this would load from partitioned parquet
@@ -1185,6 +1192,7 @@ class BacktestEngine:
             data_end=end,
             era_rules_used=list({get_era_rule(d).name for d in [start, end]}),
             config_hash="",  # TODO: hash of cost_config + spec
+            data_source=self.data_source,
             trades=self.closed_trades,
             equity_curve=self.equity_curve,
             metrics=self._calculate_metrics(),

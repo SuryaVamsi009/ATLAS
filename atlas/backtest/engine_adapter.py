@@ -67,6 +67,11 @@ class AdaptiveBacktestEngine:
         underlying_bars = self.data_adapter.load_underlying_bars(
             underlying_symbol, "1d", start_date, end_date + timedelta(days=30)
         )
+        if not underlying_bars and self.data_adapter.data_source != "mock":
+            raise RuntimeError(
+                f"No underlying market data available for {underlying_symbol} "
+                f"between {start_date.isoformat()} and {end_date.isoformat()}"
+            )
 
         # Initialize equity curve with starting capital
         self.equity_curve = [(start_date, self.initial_capital)]
@@ -568,6 +573,7 @@ class AdaptiveBacktestEngine:
             data_end=end,
             era_rules_used=list({get_era_rule(d).name for d in [start, end]}),
             config_hash="",
+            data_source=self.data_adapter.data_source,
             trades=self.closed_trades,
             equity_curve=self.equity_curve,
             metrics=self._calculate_metrics(),
