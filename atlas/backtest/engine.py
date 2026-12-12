@@ -16,7 +16,9 @@ On 1-minute data the exact intrabar stop fill cannot be verified. When
 fill is assumed at a worse price than the stop:
 
 - Long (debit) stop-loss:  signed fill at stop_price * (1 - bps / 10000)
-- Short (credit) stop-loss: signed fill at -stop_price * (1 + bps / 10000)
+- Short (credit) stop-loss: signed fill at stop_price * (1 + bps / 10000)
+  (credit stop_price is negative in the net_debit convention, so the fill
+  is more negative, i.e. a more expensive buy-back)
 
 When ``intrabar_stop_slippage_bps = 0`` (default), behavior is unchanged.
 """
@@ -509,21 +511,25 @@ class BacktestEngine:
         if not current_prices:
             return None
 
-        # Calculate current P&L
-        current_value = sum(
-            current_prices.get(leg_key(leg["strike"], leg["option_type"], leg["expiry"]), 0)
-            * leg["quantity"]
-            for leg in pos.legs
-        )
+        # Calculate current P&L using same sign convention as _close_position and net_debit:
+        # net_debit = sum(BUY: +price*qty) - sum(SELL: +price*qty)  (long - short)
+        # _close_position: exit_value = sum(BUY: +value) - sum(SELL: +value)  (long - short)
+        # So current_value should use net_debit convention: long - short
+        current_value = 0.0
+        for leg in pos.legs:
+            key = leg_key(leg["strike"], leg["option_type"], leg["expiry"])
+            price = current_prices.get(key, 0)
+            leg_value = price * leg["quantity"]
+            if leg["action"] == "BUY":
+                current_value += leg_value   # Long leg: positive (asset value)
+            else:
+                current_value -= leg_value   # Short leg: negative (liability)
 
-        # For debit spread: value increases with underlying up
-        # For credit spread: value decreases with underlying up
-        # Simplified: net debit/credit determines direction
         is_debit = pos.net_debit > 0
 
         # Check target
         if is_debit:
-            # Debit: target when value >= entry + target_pct * max_profit
+            # Debit spread: net_debit > 0, profit when current_value increases
             target_value = pos.net_debit + pos.max_profit * self.spec.exit_target_pct
             if current_value >= target_value:
                 return (
@@ -533,9 +539,10 @@ class BacktestEngine:
                     0.0,
                 )
         else:
-            # Credit: target when value <= entry - target_pct * credit
-            target_value = pos.net_debit - abs(pos.net_debit) * self.spec.exit_target_pct
-            if current_value <= target_value:
+            # Credit spread: net_debit < 0, profit when current_value increases (toward 0)
+            # Target at 60% of max profit: current_value = net_debit + abs(net_debit) * exit_target_pct
+            target_value = pos.net_debit + abs(pos.net_debit) * self.spec.exit_target_pct
+            if current_value >= target_value:
                 return (
                     "target",
                     datetime.combine(trade_date, datetime.min.time()),
@@ -544,14 +551,22 @@ class BacktestEngine:
                 )
 
         # Check stop (stop-limit with gap slippage)
-        stop_price = pos.stop_price
+        # pos.stop_price is stored in net_debit convention (long - short) for both debit and credit.
+        stop_price_net = pos.stop_price
+        if not is_debit and stop_price_net > 0:
+            # Legacy positions store the credit stop as a positive buy-back
+            # level (e.g. abs(net_debit) * (1 + stop_loss_pct)). In the
+            # net_debit convention a credit stop must lie below the negative
+            # entry credit, so negate it; otherwise V <= stop_price_net
+            # would fire immediately on entry.
+            stop_price_net = -stop_price_net
         stop_triggered = False
         if is_debit:
-            if current_value <= stop_price:
+            if current_value <= stop_price_net:
                 stop_triggered = True
         else:
-            # Credit stop_price is a positive buy-back level.
-            if current_value >= stop_price:
+            # Credit: stop_price_net is negative; stop triggers when value drops further (more negative)
+            if current_value <= stop_price_net:
                 stop_triggered = True
 
         if stop_triggered:
@@ -559,24 +574,21 @@ class BacktestEngine:
             # intrabar stop fill cannot be verified, so when
             # ``intrabar_stop_slippage_bps > 0`` the fill is assumed at a worse
             # price than the stop:
-            #   Debit spread (long premium): stop triggers on value DROP.
+            #   Debit spread (long premium): stop triggers when value DROPS.
             #     Adverse fill = sell at LOWER price → stop * (1 - bps / 10000)
-            #   Credit spread (short premium): stop triggers on value RISE.
-            #     Adverse fill = buy back at HIGHER price → stop * (1 + bps / 10000)
+            #   Credit spread (short premium): stop triggers when value DROPS (more negative).
+            #     Adverse fill = buy back at HIGHER cost → stop more negative.
             # When bps = 0 (default) slippage is off and stop_fill_price stays 0.0.
             stop_fill_price = 0.0
             if self.intrabar_stop_slippage_bps > 0:
                 if is_debit:
                     # Debit spread (long premium): stop triggers when value DROPS.
                     # Adverse fill = sell at LOWER price than stop → worse P&L.
-                    stop_fill_price = stop_price * (1.0 - self.intrabar_stop_slippage_bps / 10000.0)
+                    stop_fill_price = stop_price_net * (1.0 - self.intrabar_stop_slippage_bps / 10000.0)
                 else:
-                    # Credit spread (short premium): stop triggers when value RISES.
-                    # Adverse fill = buy back at HIGHER price than stop → worse P&L.
-                    # The negative sign records the buy-back as a cash outflow.
-                    stop_fill_price = -(
-                        stop_price * (1.0 + self.intrabar_stop_slippage_bps / 10000.0)
-                    )
+                    # Credit spread (short premium): stop triggers when value DROPS (more negative).
+                    # Adverse fill = buy back at HIGHER cost → stop more negative.
+                    stop_fill_price = stop_price_net * (1.0 + self.intrabar_stop_slippage_bps / 10000.0)
             return (
                 "stop",
                 datetime.combine(trade_date, datetime.min.time()),
@@ -843,18 +855,18 @@ class BacktestEngine:
             abs(net_debit) if is_debit else self._calculate_max_loss_credit(legs, entry_prices)
         )
 
-        # Stop loss. Credit stops are positive buy-back price levels, while
-        # net_debit remains negative to represent the entry credit.
+        # Stop loss and target in net_debit convention (long - short, same as net_debit).
+        # Debit: net_debit > 0, stop lowers value, target raises value.
+        # Credit: net_debit < 0, stop lowers value (more negative), target raises value (toward 0).
         if is_debit:
             stop_price = net_debit * (1 - self.spec.stop_loss_pct)
-        else:
-            stop_price = abs(net_debit) * (1 + self.spec.stop_loss_pct)
-
-        # Target
-        if is_debit:
             target_price = net_debit + max_profit * self.spec.exit_target_pct
         else:
-            target_price = net_debit - abs(net_debit) * self.spec.exit_target_pct
+            # Credit: net_debit < 0
+            # Stop: value drops further (more negative) by stop_loss_pct of credit
+            stop_price = net_debit * (1 + self.spec.stop_loss_pct)
+            # Target: value rises toward 0 by exit_target_pct of max profit (credit received)
+            target_price = net_debit * (1 - self.spec.exit_target_pct)
 
         # Time exit: DTE or max days
         # Find nearest expiry among legs

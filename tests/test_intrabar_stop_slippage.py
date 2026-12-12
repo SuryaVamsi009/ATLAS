@@ -159,7 +159,7 @@ class TestDebitStopLossFillsWorse:
 
 
 class TestCreditStopPrice:
-    def test_credit_stop_is_positive_and_does_not_trigger_early(self):
+    def test_credit_stop_is_negative_in_net_debit_convention(self):
         engine = make_engine(debit=False, intrabar_stop_slippage_bps=10.0)
         net_debit, _max_profit, _max_loss, stop_price, _target, _time_exit = (
             engine._calculate_position_params(
@@ -169,9 +169,15 @@ class TestCreditStopPrice:
             )
         )
         assert net_debit == -100.0
-        assert stop_price == 150.0
+        # In net_debit convention, credit stop_price is negative
+        assert stop_price == -150.0
 
         pos = make_position(net_debit=net_debit, stop_price=stop_price)
+        # For credit: stop triggers when current_value <= stop_price (more negative)
+        # current_value = long - short = -100 - mid (since short leg, negative contribution)
+        # At mid=100: current_value = -100 - 100 = -200 (wait, this is a single leg test)
+        # For single leg SELL: current_value = -mid (negative)
+        # Stop triggers when -mid <= -150 -> mid >= 150
         engine._load_chain_for_position = lambda p, d: chain_at(149.0)
         assert engine._check_exit(pos, ENTRY_DATE, "NIFTY") is None
 
@@ -180,29 +186,33 @@ class TestCreditStopPrice:
         assert result is not None
         reason, _time, _prices, stop_fill_price = result
         assert reason == "stop"
+        # stop_fill_price in net_debit convention is also negative
         assert stop_fill_price == pytest.approx(-150.0 * (1 + 10.0 / 10000.0))
 
 
 class TestCreditStopLossFillsWorse:
-    """Credit spread (short premium): stop triggers on value RISE.
-    Adverse fill = buy back at HIGHER price than stop.
+    """Credit spread (short premium): stop triggers when value DROPS (more negative).
+    Adverse fill = buy back at HIGHER cost (more negative fill).
     """
 
     def test_credit_stop_fill_is_negative_after_higher_buyback(self):
         engine = make_engine(intrabar_stop_slippage_bps=10.0)
-        pos = make_position(net_debit=-100.0, stop_price=150.0)
-        engine._load_chain_for_position = lambda p, d: chain_at(160.0)  # triggers stop
+        # In net_debit convention: stop_price = -150
+        pos = make_position(net_debit=-100.0, stop_price=-150.0)
+        # Chain mid=160: current_value = -160 (for single SELL leg)
+        # -160 <= -150 -> triggers stop
+        engine._load_chain_for_position = lambda p, d: chain_at(160.0)
         result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
         assert result is not None
         _reason, _time, _prices, stop_fill_price = result
-        # Credit stop-loss: higher buy-back is a cash outflow (negative fill).
+        # Credit stop-loss: higher buy-back is worse (more negative fill).
         assert stop_fill_price == pytest.approx(-150.0 * (1 + 10.0 / 10000.0))
         assert stop_fill_price < 0.0
         assert abs(stop_fill_price) > 150.0
 
     def test_credit_stop_slippage_matches_bps(self):
         engine = make_engine(intrabar_stop_slippage_bps=20.0)
-        pos = make_position(net_debit=-100.0, stop_price=200.0)
+        pos = make_position(net_debit=-100.0, stop_price=-200.0)
         engine._load_chain_for_position = lambda p, d: chain_at(210.0)
         result = engine._check_exit(pos, ENTRY_DATE, "NIFTY")
         _reason, _time, _prices, stop_fill_price = result
@@ -223,7 +233,8 @@ class TestStopFillPriceRecordedOnClosedTrade:
 
     def test_negative_credit_stop_fill_is_not_bypassed(self):
         engine = engine_with_era(make_engine(debit=False, intrabar_stop_slippage_bps=10.0))
-        pos = make_position(net_debit=-100.0, stop_price=150.0)
+        # In net_debit convention: stop_price = -150
+        pos = make_position(net_debit=-100.0, stop_price=-150.0)
         stop_fill_price = -150.0 * (1 + 10.0 / 10000.0)
         exit_prices = {leg_key(24100.0, "CE", EXPIRY): 160.0}
         closed = engine._close_position(
@@ -241,8 +252,9 @@ class TestStopFillPriceRecordedOnClosedTrade:
 
     def test_credit_stop_end_to_end_records_loss(self):
         engine = engine_with_era(make_engine(debit=False, intrabar_stop_slippage_bps=10.0))
-        pos = make_position(net_debit=-100.0, stop_price=150.0)
+        pos = make_position(net_debit=-100.0, stop_price=-150.0)
         engine.open_positions = [pos]
+        # Chain mid=160: current_value = -160 <= -150 -> triggers stop
         engine._load_chain_for_position = lambda p, d: chain_at(160.0)
 
         engine._process_exits(ENTRY_DATE, "NIFTY")
