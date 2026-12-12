@@ -1,0 +1,18 @@
+# Pinned dependencies for daily-market-scan.yml workflow
+# Generated with: pip download --no-deps --platform manylinux2014_x86_64 --python-version 3.11 --only-binary :all: <packages>
+# Hashes verified for ubuntu-latest (x86_64) GitHub Actions runners
+
+requests==2.32.3 \
+    --hash=sha256:41c1576e09f429d8f841b1143f51754df46557f6eb229605898a79b98c311db4
+
+beautifulsoup4==4.13.4 \
+    --hash=sha256:9bbbb14bfde9d79f38b8cd5f8c7c85f4b8f2523190ebed90e950a8dea4cb1c4b
+
+lxml==5.4.0 \
+    --hash=sha256:0cef4feae82709eed352cd7e97ae062ef6ae9c7b5dbe3663f104cd2c0e8d94ba
+
+python-dateutil==2.9.0 \
+    --hash=sha256:42d4ccc449acb129f8e4ea841dcd0e446c4356747026d6e03b404659128a1e28
+
+pytz==2026.6 \
+    --hash=sha256:b93872618f84606ccd8ddceb564e27541d9949fd7e15032fefbd90c46080b9ef

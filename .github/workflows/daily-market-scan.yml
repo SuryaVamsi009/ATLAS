@@ -1,10 +1,14 @@
 # SCOPE BOUNDARY (security): This workflow is scoped strictly to market-scan/ outputs.
-# - The `contents: write` permission and `git add -f market-scan/` only ever touch
-#   files under market-scan/ (daily scan reports). Backtest/engine source files
-#   (atlas/backtest/*, atlas/quant/*, scripts/*) are never read, written, or
-#   committed by this workflow.
+# - Job `market-scan` (read-only): checks out with persist-credentials: false, installs
+#   pinned dependencies from requirements-scan.txt, runs scan, uploads report artifact.
+#   No write permissions; cannot push.
+# - Job `commit-report` (write-scoped): needs `market-scan`, downloads artifact,
+#   checks out with write token, commits/pushes only market-scan/ files.
+#   Has `contents: write` permission ONLY at job level.
 # - The commit message ends with `[skip ci]` so the push does not self-trigger
 #   another workflow run, preventing a self-triggering CI loop.
+# - GitHub Actions pinned to immutable commit SHAs (version tags in comments).
+# - Python dependencies pinned to exact versions with hashes in requirements-scan.txt.
 #
 name: Daily Market Scan (9 AM IST)
 
@@ -14,40 +18,75 @@ on:
     - cron: '30 3 * * 1-5'  # Mon-Fri only
   workflow_dispatch:  # Allow manual trigger
 
+# Workflow-level permissions: read-only by default.
+# Write permission is scoped to the commit-report job only.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   market-scan:
+    name: Market Scan (read-only)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    
+    # No write permission — this job only produces an artifact
+    permissions:
+      contents: read
+
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (read-only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
+      - name: Install pinned dependencies
         run: |
-          pip install requests beautifulsoup4 lxml python-dateutil pytz
+          pip install --require-hashes -r .github/workflows/requirements-scan.txt
 
       - name: Run market scan
         id: scan
         run: |
           python scripts/daily_market_scan.py
 
+      - name: Upload scan report artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: market-scan-report
+          path: market-scan/
+          retention-days: 2
+
+  commit-report:
+    name: Commit Report (write-scoped)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: market-scan
+    # Write permission ONLY for this job — required to push the commit
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download scan report artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: market-scan-report
+          path: market-scan/
+
+      - name: Checkout repository (with write token)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
       - name: Commit and push report
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          
+
           # Check if there are changes — git status --porcelain also catches
           # new untracked report files, which git diff --quiet misses
           if [ -z "$(git status --porcelain)" ]; then
