@@ -738,6 +738,61 @@ class TestEngineAdapterCreditSpreadExitSign:
         # Gross P&L should be 0 (exited at entry prices)
         assert closed.gross_pnl == 0.0, f"Gross P&L should be 0 at entry prices, got {closed.gross_pnl}"
 
+    def test_credit_spread_legacy_positive_stop_price(self):
+        """Legacy positive buy-back stop (stop_price=15) must not stop at entry."""
+        pos, chain_data = self.make_credit_spread_position()
+        pos.stop_price = 15.0
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        assert engine._check_exit(pos, date(2026, 1, 6), "NIFTY") is None
+
+        widened = {
+            "24100_CE_2026-01-13": {"bid": 109, "ask": 111, "option_type": "CE"},  # short 110
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},  # long 90
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: widened
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Stop should trigger past the buy-back level"
+        assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
+
+    def test_check_exit_mixed_leg_expiries(self):
+        """Each leg must be priced at its own expiry (incl. string expiries).
+
+        Regression for the adapter's second loop reusing the first loop's
+        leaked ``expiry`` variable: with mixed expiries the short leg was
+        priced with the long leg's expiry (missing -> 0) and the position
+        spuriously hit its target at entry prices.
+        """
+        pos, _ = self.make_credit_spread_position()
+        pos.legs[0]["expiry"] = "2026-01-13"  # string expiry on the short leg
+        pos.legs[1]["expiry"] = date(2026, 1, 20)  # different expiry on the long leg
+        adapter = create_backtest_adapter(use_mock=True)
+        spec = make_credit_spread_spec()
+        engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},  # short 100
+            "24200_CE_2026-01-20": {"bid": 89, "ask": 91, "option_type": "CE"},  # long 90
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
+
+        # At entry prices V = 90 - 100 = -10: neither target (-4) nor stop (-15)
+        assert engine._check_exit(pos, date(2026, 1, 6), "NIFTY") is None
+
+        widened = {
+            "24100_CE_2026-01-13": {"bid": 109, "ask": 111, "option_type": "CE"},  # short 110
+            "24200_CE_2026-01-20": {"bid": 89, "ask": 91, "option_type": "CE"},  # long 90
+        }
+        engine.data_adapter.load_option_chain = lambda sym, exp, d: widened
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Stop should trigger past the buy-back level"
+        assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
+
 
 if __name__ == "__main__":
     import pytest

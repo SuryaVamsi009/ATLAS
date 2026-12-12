@@ -862,3 +862,49 @@ class TestBacktestCreditSpreadExitSign:
         # entry_value = net_debit * lot_size = -10 * 65 = -650
         # gross_pnl = exit_value * lot_size - entry_value = -10*65 - (-10*65) = 0
         assert closed.gross_pnl == 0.0, f"Gross P&L should be 0 at entry prices, got {closed.gross_pnl}"
+
+    def test_credit_spread_legacy_positive_stop_price(self):
+        """Legacy positive buy-back stop must not stop a credit spread at entry.
+
+        Issue #95 repro builds a Position with net_debit=-10 and
+        stop_price=15.0 (positive buy-back level, pre-fix convention).
+        In the net_debit convention that level is -15, so at entry prices
+        (V = 90 - 100 = -10) there is no exit, and the stop fires only
+        once the spread widens past the buy-back level (V <= -15).
+        """
+        pos, chain_data = self.make_credit_spread_position()
+        pos.stop_price = 15.0
+        engine = make_engine(pos.spec, seed=42)
+        engine.era_rule = get_era_rule(pos.entry_date)
+        engine._load_chain_for_position = lambda p, d: chain_data
+
+        assert engine._check_exit(pos, date(2026, 1, 6), "NIFTY") is None
+
+        widened = {
+            "24100_CE_2026-01-13": {"bid": 109, "ask": 111, "option_type": "CE"},  # short 110
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},  # long 90
+        }
+        engine._load_chain_for_position = lambda p, d: widened
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Stop should trigger past the buy-back level"
+        assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
+
+    def test_debit_spread_stop_at_exact_net_value(self):
+        """Issue #95 debit example: long 50, short 45 -> net value 5.
+
+        The unsigned sum (95) suppressed the stop; the signed value (5)
+        must trigger a 5-point stop exactly at the boundary.
+        """
+        pos, _ = self.make_debit_spread_position()
+        engine = make_engine(pos.spec, seed=42)
+        engine.era_rule = get_era_rule(pos.entry_date)
+
+        chain_data = {
+            "24100_CE_2026-01-13": {"bid": 49, "ask": 51, "option_type": "CE"},  # long 50
+            "24200_CE_2026-01-13": {"bid": 44, "ask": 46, "option_type": "CE"},  # short 45
+        }
+        engine._load_chain_for_position = lambda p, d: chain_data
+
+        result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
+        assert result is not None, "Stop should trigger at net value 5"
+        assert result[0] == "stop", f"Expected stop exit, got {result[0]}"

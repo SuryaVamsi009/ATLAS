@@ -16,7 +16,9 @@ On 1-minute data the exact intrabar stop fill cannot be verified. When
 fill is assumed at a worse price than the stop:
 
 - Long (debit) stop-loss:  signed fill at stop_price * (1 - bps / 10000)
-- Short (credit) stop-loss: signed fill at -stop_price * (1 + bps / 10000)
+- Short (credit) stop-loss: signed fill at stop_price * (1 + bps / 10000)
+  (credit stop_price is negative in the net_debit convention, so the fill
+  is more negative, i.e. a more expensive buy-back)
 
 When ``intrabar_stop_slippage_bps = 0`` (default), behavior is unchanged.
 """
@@ -549,8 +551,15 @@ class BacktestEngine:
                 )
 
         # Check stop (stop-limit with gap slippage)
-        # pos.stop_price is now stored in net_debit convention (long - short) for both debit and credit.
+        # pos.stop_price is stored in net_debit convention (long - short) for both debit and credit.
         stop_price_net = pos.stop_price
+        if not is_debit and stop_price_net > 0:
+            # Legacy positions store the credit stop as a positive buy-back
+            # level (e.g. abs(net_debit) * (1 + stop_loss_pct)). In the
+            # net_debit convention a credit stop must lie below the negative
+            # entry credit, so negate it; otherwise V <= stop_price_net
+            # would fire immediately on entry.
+            stop_price_net = -stop_price_net
         stop_triggered = False
         if is_debit:
             if current_value <= stop_price_net:

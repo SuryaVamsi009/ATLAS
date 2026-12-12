@@ -162,7 +162,10 @@ class AdaptiveBacktestEngine:
         # So current_value should use net_debit convention: long - short
         current_value = 0.0
         for leg in pos.legs:
-            key = leg_key(leg["strike"], leg["option_type"], expiry)
+            leg_expiry = leg["expiry"]
+            if isinstance(leg_expiry, str):
+                leg_expiry = date.fromisoformat(leg_expiry)
+            key = leg_key(leg["strike"], leg["option_type"], leg_expiry)
             price = current_prices.get(key, 0)
             leg_value = price * leg["quantity"]
             if leg["action"] == "BUY":
@@ -186,8 +189,13 @@ class AdaptiveBacktestEngine:
                 return ("target", datetime.combine(trade_date, datetime.min.time()), current_prices)
 
         # Check stop (stop-limit with gap slippage)
-        # pos.stop_price is now stored in net_debit convention (long - short) for both debit and credit.
+        # pos.stop_price is stored in net_debit convention (long - short) for both debit and credit.
         stop_price_net = pos.stop_price
+        if not is_debit and stop_price_net > 0:
+            # Legacy positions store the credit stop as a positive buy-back
+            # level; in the net_debit convention it must be negative (below
+            # the entry credit), otherwise the stop fires immediately.
+            stop_price_net = -stop_price_net
         if is_debit:
             if current_value <= stop_price_net:
                 return ("stop", datetime.combine(trade_date, datetime.min.time()), current_prices)
