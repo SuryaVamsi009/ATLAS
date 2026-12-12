@@ -64,6 +64,7 @@ def leg_key(strike: float, option_type: str, expiry: date) -> str:
     strike_int = int(round(strike))
     return f"{strike_int}_{option_type}_{expiry.isoformat()}"
 
+
 # ---------------------------------------------------------------------------
 # Era Rules (playbook §6.4: market-structure versioning)
 # ---------------------------------------------------------------------------
@@ -521,9 +522,9 @@ class BacktestEngine:
             price = current_prices.get(key, 0)
             leg_value = price * leg["quantity"]
             if leg["action"] == "BUY":
-                current_value += leg_value   # Long leg: positive (asset value)
+                current_value += leg_value  # Long leg: positive (asset value)
             else:
-                current_value -= leg_value   # Short leg: negative (liability)
+                current_value -= leg_value  # Short leg: negative (liability)
 
         is_debit = pos.net_debit > 0
 
@@ -584,11 +585,15 @@ class BacktestEngine:
                 if is_debit:
                     # Debit spread (long premium): stop triggers when value DROPS.
                     # Adverse fill = sell at LOWER price than stop → worse P&L.
-                    stop_fill_price = stop_price_net * (1.0 - self.intrabar_stop_slippage_bps / 10000.0)
+                    stop_fill_price = stop_price_net * (
+                        1.0 - self.intrabar_stop_slippage_bps / 10000.0
+                    )
                 else:
                     # Credit spread (short premium): stop triggers when value DROPS (more negative).
                     # Adverse fill = buy back at HIGHER cost → stop more negative.
-                    stop_fill_price = stop_price_net * (1.0 + self.intrabar_stop_slippage_bps / 10000.0)
+                    stop_fill_price = stop_price_net * (
+                        1.0 + self.intrabar_stop_slippage_bps / 10000.0
+                    )
             return (
                 "stop",
                 datetime.combine(trade_date, datetime.min.time()),
