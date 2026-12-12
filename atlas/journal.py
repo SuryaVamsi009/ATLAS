@@ -264,14 +264,14 @@ def write_risk_verdict_entry(
 
     Returns:
         entry_id of the written ledger entry (updated with verdict)
+
+    Raises:
+        ValueError: If no ledger entry has the requested proposal entry ID
     """
-    # Read the latest entry and update it
     entries = read_all_regime_entries()
-    if entries:
-        # Find the latest proposal entry and update with verdict
-        latest = entries[-1]
-        if latest.get("entry_id") == proposal_entry_id:
-            latest["risk_verdict"] = {
+    for entry in entries:
+        if entry.get("entry_id") == proposal_entry_id:
+            entry["risk_verdict"] = {
                 "approved": risk_verdict.approved,
                 "final_qty": risk_verdict.final_qty,
                 "final_stop": risk_verdict.final_stop,
@@ -282,10 +282,10 @@ def write_risk_verdict_entry(
             }
             # If trade is rejected, remove order_result key (no order will be placed)
             if not risk_verdict.approved:
-                latest.pop("order_result", None)
-            # Rewrite the file with updated entry
+                entry.pop("order_result", None)
             _rewrite_ledger(entries)
-    return proposal_entry_id
+            return proposal_entry_id
+    raise ValueError(f"Ledger proposal entry not found: {proposal_entry_id}")
 
 
 # --- KiteAdapter write: order result hand-off ---
@@ -303,16 +303,19 @@ def write_order_result_entry(
 
     Returns:
         entry_id of the written ledger entry (updated with order result)
+
+    Raises:
+        ValueError: If no ledger entry has the requested proposal entry ID
     """
     entries = read_all_regime_entries()
-    if entries:
-        latest = entries[-1]
-        if latest.get("entry_id") == proposal_entry_id:
-            latest["order_result"] = order_result
+    for entry in entries:
+        if entry.get("entry_id") == proposal_entry_id:
+            entry["order_result"] = order_result
             # Recalculate P&L if we have entry and exit prices
-            _calculate_pnl(latest)
+            _calculate_pnl(entry)
             _rewrite_ledger(entries)
-    return proposal_entry_id
+            return proposal_entry_id
+    raise ValueError(f"Ledger proposal entry not found: {proposal_entry_id}")
 
 
 def _calculate_pnl(entry: dict[str, Any]) -> None:

@@ -223,6 +223,72 @@ class TestJournal:
         assert entries[0]["risk_verdict"]["approved"] is False
         assert entries[0]["risk_verdict"]["veto_reason"] == "size_ok"
 
+    def test_write_risk_verdict_entry_updates_matching_not_latest_entry(self, temp_ledger):
+        first_proposal = DecisionProposal(
+            action="BUY",
+            confidence=0.85,
+            size_hint=0.5,
+            stop_hint=19300.0,
+            rationale="First rationale",
+        )
+        first_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_1",
+            decision_proposal=first_proposal,
+            regime_entry_id="regime_test_first",
+        )
+
+        second_proposal = DecisionProposal(
+            action="SELL",
+            confidence=0.75,
+            size_hint=0.4,
+            stop_hint=19000.0,
+            rationale="Second rationale",
+        )
+        second_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_2",
+            decision_proposal=second_proposal,
+            regime_entry_id="regime_test_second",
+        )
+
+        verdict = RiskVerdict(
+            approved=True,
+            final_qty=50,
+            final_stop=19300.0,
+            veto_reason=VetoReason.NONE,
+            checks={
+                "size_ok": True,
+                "loss_ok": True,
+                "hours_ok": True,
+                "symbol_ok": True,
+                "confidence_ok": True,
+            },
+        )
+        journal.write_risk_verdict_entry(first_id, verdict)
+
+        entries = read_entries(temp_ledger)
+        assert entries[0]["entry_id"] == first_id
+        assert entries[0]["risk_verdict"]["approved"] is True
+        assert entries[1]["entry_id"] == second_id
+        assert entries[1]["risk_verdict"] is None
+
+    def test_write_risk_verdict_entry_missing_id_raises(self, temp_ledger):
+        verdict = RiskVerdict(
+            approved=True,
+            final_qty=50,
+            final_stop=19300.0,
+            veto_reason=VetoReason.NONE,
+            checks={
+                "size_ok": True,
+                "loss_ok": True,
+                "hours_ok": True,
+                "symbol_ok": True,
+                "confidence_ok": True,
+            },
+        )
+
+        with pytest.raises(ValueError, match="Ledger proposal entry not found"):
+            journal.write_risk_verdict_entry("missing_proposal", verdict)
+
     def test_write_order_result_entry(self, temp_ledger):
         # First write a proposal entry
         proposal = DecisionProposal(
@@ -253,6 +319,54 @@ class TestJournal:
         assert entries[0]["order_result"]["fill_price"] == 19550.0
         assert entries[0]["order_result"]["quantity"] == 50
         assert entries[0]["pnl"] is not None  # P&L should be calculated
+
+    def test_write_order_result_entry_updates_matching_not_latest_entry(self, temp_ledger):
+        first_proposal = DecisionProposal(
+            action="BUY",
+            confidence=0.85,
+            size_hint=0.5,
+            stop_hint=19300.0,
+            rationale="First rationale",
+        )
+        first_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_1",
+            decision_proposal=first_proposal,
+            regime_entry_id="regime_test_first",
+        )
+
+        second_proposal = DecisionProposal(
+            action="SELL",
+            confidence=0.75,
+            size_hint=0.4,
+            stop_hint=19000.0,
+            rationale="Second rationale",
+        )
+        second_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_2",
+            decision_proposal=second_proposal,
+            regime_entry_id="regime_test_second",
+        )
+
+        order_result = {
+            "order_id": "paper-first",
+            "fill_price": 19550.0,
+            "quantity": 50,
+            "status": "filled",
+        }
+        journal.write_order_result_entry(first_id, order_result)
+
+        entries = read_entries(temp_ledger)
+        assert entries[0]["entry_id"] == first_id
+        assert entries[0]["order_result"]["order_id"] == "paper-first"
+        assert entries[1]["entry_id"] == second_id
+        assert entries[1]["order_result"] is None
+
+    def test_write_order_result_entry_missing_id_raises(self, temp_ledger):
+        with pytest.raises(ValueError, match="Ledger proposal entry not found"):
+            journal.write_order_result_entry(
+                "missing_proposal",
+                {"order_id": "paper-1", "status": "filled"},
+            )
 
     def test_get_ledger_entries_empty(self, temp_ledger):
         entries = journal.get_ledger_entries()
