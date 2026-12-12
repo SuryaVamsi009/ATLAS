@@ -2,8 +2,10 @@
 
 import json
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -223,6 +225,127 @@ class TestJournal:
         assert entries[0]["risk_verdict"]["approved"] is False
         assert entries[0]["risk_verdict"]["veto_reason"] == "size_ok"
 
+    def test_write_risk_verdict_entry_updates_matching_not_latest_entry(self, temp_ledger):
+        first_proposal = DecisionProposal(
+            action="BUY",
+            confidence=0.85,
+            size_hint=0.5,
+            stop_hint=19300.0,
+            rationale="First rationale",
+        )
+        first_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_1",
+            decision_proposal=first_proposal,
+            regime_entry_id="regime_test_first",
+        )
+
+        second_proposal = DecisionProposal(
+            action="SELL",
+            confidence=0.75,
+            size_hint=0.4,
+            stop_hint=19000.0,
+            rationale="Second rationale",
+        )
+        second_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_2",
+            decision_proposal=second_proposal,
+            regime_entry_id="regime_test_second",
+        )
+
+        verdict = RiskVerdict(
+            approved=True,
+            final_qty=50,
+            final_stop=19300.0,
+            veto_reason=VetoReason.NONE,
+            checks={
+                "size_ok": True,
+                "loss_ok": True,
+                "hours_ok": True,
+                "symbol_ok": True,
+                "confidence_ok": True,
+            },
+        )
+        journal.write_risk_verdict_entry(first_id, verdict)
+
+        entries = read_entries(temp_ledger)
+        assert entries[0]["entry_id"] == first_id
+        assert entries[0]["risk_verdict"]["approved"] is True
+        assert entries[1]["entry_id"] == second_id
+        assert entries[1]["risk_verdict"] is None
+
+    def test_concurrent_risk_verdict_updates_are_not_lost(self, temp_ledger):
+        proposal_ids = []
+        for snapshot_id in ("first", "second"):
+            proposal_ids.append(
+                journal.write_decision_proposal_entry(
+                    snapshot_id=f"test_snapshot_{snapshot_id}",
+                    decision_proposal=DecisionProposal(
+                        action="BUY",
+                        confidence=0.85,
+                        size_hint=0.5,
+                        stop_hint=19300.0,
+                        rationale=f"{snapshot_id} rationale",
+                    ),
+                    regime_entry_id=f"regime_test_{snapshot_id}",
+                )
+            )
+
+        verdict = RiskVerdict(
+            approved=True,
+            final_qty=50,
+            final_stop=19300.0,
+            veto_reason=VetoReason.NONE,
+            checks={
+                "size_ok": True,
+                "loss_ok": True,
+                "hours_ok": True,
+                "symbol_ok": True,
+                "confidence_ok": True,
+            },
+        )
+        original_read = journal.read_all_regime_entries
+        concurrent_reads = Barrier(2)
+
+        def read_same_snapshot():
+            entries = original_read()
+            try:
+                concurrent_reads.wait(timeout=0.1)
+            except BrokenBarrierError:
+                pass
+            return entries
+
+        with patch.object(journal, "read_all_regime_entries", side_effect=read_same_snapshot):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [
+                    executor.submit(journal.write_risk_verdict_entry, proposal_id, verdict)
+                    for proposal_id in proposal_ids
+                ]
+                for future in futures:
+                    future.result()
+
+        entries_by_id = {entry["entry_id"]: entry for entry in read_entries(temp_ledger)}
+        assert all(
+            entries_by_id[proposal_id]["risk_verdict"]["approved"] for proposal_id in proposal_ids
+        )
+
+    def test_write_risk_verdict_entry_missing_id_raises(self, temp_ledger):
+        verdict = RiskVerdict(
+            approved=True,
+            final_qty=50,
+            final_stop=19300.0,
+            veto_reason=VetoReason.NONE,
+            checks={
+                "size_ok": True,
+                "loss_ok": True,
+                "hours_ok": True,
+                "symbol_ok": True,
+                "confidence_ok": True,
+            },
+        )
+
+        with pytest.raises(ValueError, match="Ledger proposal entry not found"):
+            journal.write_risk_verdict_entry("missing_proposal", verdict)
+
     def test_write_order_result_entry(self, temp_ledger):
         # First write a proposal entry
         proposal = DecisionProposal(
@@ -253,6 +376,54 @@ class TestJournal:
         assert entries[0]["order_result"]["fill_price"] == 19550.0
         assert entries[0]["order_result"]["quantity"] == 50
         assert entries[0]["pnl"] is not None  # P&L should be calculated
+
+    def test_write_order_result_entry_updates_matching_not_latest_entry(self, temp_ledger):
+        first_proposal = DecisionProposal(
+            action="BUY",
+            confidence=0.85,
+            size_hint=0.5,
+            stop_hint=19300.0,
+            rationale="First rationale",
+        )
+        first_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_1",
+            decision_proposal=first_proposal,
+            regime_entry_id="regime_test_first",
+        )
+
+        second_proposal = DecisionProposal(
+            action="SELL",
+            confidence=0.75,
+            size_hint=0.4,
+            stop_hint=19000.0,
+            rationale="Second rationale",
+        )
+        second_id = journal.write_decision_proposal_entry(
+            snapshot_id="test_snapshot_2",
+            decision_proposal=second_proposal,
+            regime_entry_id="regime_test_second",
+        )
+
+        order_result = {
+            "order_id": "paper-first",
+            "fill_price": 19550.0,
+            "quantity": 50,
+            "status": "filled",
+        }
+        journal.write_order_result_entry(first_id, order_result)
+
+        entries = read_entries(temp_ledger)
+        assert entries[0]["entry_id"] == first_id
+        assert entries[0]["order_result"]["order_id"] == "paper-first"
+        assert entries[1]["entry_id"] == second_id
+        assert entries[1]["order_result"] is None
+
+    def test_write_order_result_entry_missing_id_raises(self, temp_ledger):
+        with pytest.raises(ValueError, match="Ledger proposal entry not found"):
+            journal.write_order_result_entry(
+                "missing_proposal",
+                {"order_id": "paper-1", "status": "filled"},
+            )
 
     def test_get_ledger_entries_empty(self, temp_ledger):
         entries = journal.get_ledger_entries()
