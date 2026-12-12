@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -80,6 +81,7 @@ class RiskVerdict:
 
 LEDGER_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".journal")
 LEDGER_FILE = os.path.join(LEDGER_DIR, "ledger.jsonl")
+_LEDGER_LOCK = threading.RLock()
 
 
 def _ensure_ledger_dir() -> None:
@@ -89,9 +91,10 @@ def _ensure_ledger_dir() -> None:
 
 def _append_entry(entry: dict[str, Any]) -> None:
     """Append a single entry to the JSONL ledger file."""
-    _ensure_ledger_dir()
-    with open(LEDGER_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    with _LEDGER_LOCK:
+        _ensure_ledger_dir()
+        with open(LEDGER_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def write_cycle_entry(entry: dict[str, Any]) -> str:
@@ -172,10 +175,11 @@ def read_latest_regime_entry() -> dict[str, Any] | None:
     Returns:
         Latest ledger entry dict, or None if no entries exist.
     """
-    if not os.path.exists(LEDGER_FILE):
-        return None
-    with open(LEDGER_FILE, encoding="utf-8") as f:
-        lines = f.readlines()
+    with _LEDGER_LOCK:
+        if not os.path.exists(LEDGER_FILE):
+            return None
+        with open(LEDGER_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
     if not lines:
         return None
     # Return the last entry
@@ -190,10 +194,11 @@ def read_all_regime_entries() -> list[dict[str, Any]]:
     Returns:
         List of all ledger entries in chronological order.
     """
-    if not os.path.exists(LEDGER_FILE):
-        return []
-    with open(LEDGER_FILE, encoding="utf-8") as f:
-        lines = f.readlines()
+    with _LEDGER_LOCK:
+        if not os.path.exists(LEDGER_FILE):
+            return []
+        with open(LEDGER_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
     entries = []
     for line in lines:
         line = line.strip()
@@ -268,23 +273,24 @@ def write_risk_verdict_entry(
     Raises:
         ValueError: If no ledger entry has the requested proposal entry ID
     """
-    entries = read_all_regime_entries()
-    for entry in entries:
-        if entry.get("entry_id") == proposal_entry_id:
-            entry["risk_verdict"] = {
-                "approved": risk_verdict.approved,
-                "final_qty": risk_verdict.final_qty,
-                "final_stop": risk_verdict.final_stop,
-                "veto_reason": risk_verdict.veto_reason.value
-                if risk_verdict.veto_reason is not None
-                else None,
-                "checks": risk_verdict.checks,
-            }
-            # If trade is rejected, remove order_result key (no order will be placed)
-            if not risk_verdict.approved:
-                entry.pop("order_result", None)
-            _rewrite_ledger(entries)
-            return proposal_entry_id
+    with _LEDGER_LOCK:
+        entries = read_all_regime_entries()
+        for entry in entries:
+            if entry.get("entry_id") == proposal_entry_id:
+                entry["risk_verdict"] = {
+                    "approved": risk_verdict.approved,
+                    "final_qty": risk_verdict.final_qty,
+                    "final_stop": risk_verdict.final_stop,
+                    "veto_reason": risk_verdict.veto_reason.value
+                    if risk_verdict.veto_reason is not None
+                    else None,
+                    "checks": risk_verdict.checks,
+                }
+                # If trade is rejected, remove order_result key (no order will be placed)
+                if not risk_verdict.approved:
+                    entry.pop("order_result", None)
+                _rewrite_ledger(entries)
+                return proposal_entry_id
     raise ValueError(f"Ledger proposal entry not found: {proposal_entry_id}")
 
 
@@ -307,14 +313,15 @@ def write_order_result_entry(
     Raises:
         ValueError: If no ledger entry has the requested proposal entry ID
     """
-    entries = read_all_regime_entries()
-    for entry in entries:
-        if entry.get("entry_id") == proposal_entry_id:
-            entry["order_result"] = order_result
-            # Recalculate P&L if we have entry and exit prices
-            _calculate_pnl(entry)
-            _rewrite_ledger(entries)
-            return proposal_entry_id
+    with _LEDGER_LOCK:
+        entries = read_all_regime_entries()
+        for entry in entries:
+            if entry.get("entry_id") == proposal_entry_id:
+                entry["order_result"] = order_result
+                # Recalculate P&L if we have entry and exit prices
+                _calculate_pnl(entry)
+                _rewrite_ledger(entries)
+                return proposal_entry_id
     raise ValueError(f"Ledger proposal entry not found: {proposal_entry_id}")
 
 
@@ -351,10 +358,11 @@ def _calculate_pnl(entry: dict[str, Any]) -> None:
 
 def _rewrite_ledger(entries: list[dict[str, Any]]) -> None:
     """Rewrite the entire ledger file from a list of entries."""
-    _ensure_ledger_dir()
-    with open(LEDGER_FILE, "w", encoding="utf-8") as f:
-        for entry in entries:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    with _LEDGER_LOCK:
+        _ensure_ledger_dir()
+        with open(LEDGER_FILE, "w", encoding="utf-8") as f:
+            for entry in entries:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 # --- Ledger query: read for evaluation and review ---
@@ -375,11 +383,11 @@ def get_ledger_entries(
     Returns:
         Filtered list of ledger entries.
     """
-    if not os.path.exists(LEDGER_FILE):
-        return []
-
-    with open(LEDGER_FILE, encoding="utf-8") as f:
-        lines = f.readlines()
+    with _LEDGER_LOCK:
+        if not os.path.exists(LEDGER_FILE):
+            return []
+        with open(LEDGER_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
 
     entries = []
     for line in lines:
