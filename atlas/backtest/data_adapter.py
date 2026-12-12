@@ -15,16 +15,12 @@ from datetime import date, datetime, timedelta
 
 from atlas.backtest.engine import BacktestBar, leg_key
 from atlas.quant.data import DataLoader
-from atlas.quant.fyers_loader import FyersLoader
+from atlas.quant.fyers_loader import FyersDataUnavailableError, FyersLoader
 from atlas.quant.option_chain import OptionChainCollector
 from atlas.quant.reference_data import ReferenceDataManager, get_reference_manager
 from atlas.quant.storage import StorageManager, get_storage
 
 logger = logging.getLogger(__name__)
-
-
-class FyersDataUnavailableError(RuntimeError):
-    """Raised when live Fyers data was explicitly requested but unavailable."""
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +87,11 @@ class BacktestDataAdapter:
             datetime.combine(start, datetime.min.time()),
             datetime.combine(end, datetime.min.time()),
         )
+        if not raw_bars:
+            raise FyersDataUnavailableError(
+                f"Live underlying data returned no bars for {symbol} "
+                f"between {start.isoformat()} and {end.isoformat()}"
+            )
         return self._raw_to_bars(raw_bars, symbol)
 
     def load_option_chain(

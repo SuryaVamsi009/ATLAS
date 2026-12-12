@@ -216,6 +216,25 @@ class TestBacktestEraBoundary:
 
 
 class TestBacktestMockAdapterFeatures:
+    def test_live_adapter_rejects_empty_underlying_data(self):
+        class _EmptyLiveLoader:
+            def load(self, symbol, timeframe, start, end):
+                return []
+
+        adapter = BacktestDataAdapter(
+            underlying_loader=_EmptyLiveLoader(),
+            use_mock=False,
+            data_source="live",
+        )
+
+        with pytest.raises(FyersDataUnavailableError, match="returned no bars"):
+            adapter.load_underlying_bars(
+                "NIFTY",
+                "1d",
+                date(2026, 1, 1),
+                date(2026, 1, 10),
+            )
+
     def test_generic_live_loader_has_live_data_source(self):
         class _LiveLoader:
             def load(self, symbol, timeframe, start, end):

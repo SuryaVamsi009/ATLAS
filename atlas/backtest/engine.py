@@ -404,6 +404,11 @@ class BacktestEngine:
         underlying_bars = self.data_loader(
             underlying_symbol, "1d", start_date, end_date + timedelta(days=30)
         )
+        if not underlying_bars and self.data_source in {"live", "fyers", "unconfigured"}:
+            raise RuntimeError(
+                f"No underlying market data available for {underlying_symbol} "
+                f"between {start_date.isoformat()} and {end_date.isoformat()}"
+            )
 
         # Load option chain data for all relevant expiries/strikes
         # In practice, this would load from partitioned parquet
