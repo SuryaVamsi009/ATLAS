@@ -233,6 +233,7 @@ class TestBacktestMockAdapterFeatures:
         assert c["ask"] > c["bid"]
         assert c["option_type"] == "CE"
 
+
 class TestBacktestRegimeForwardOnly:
     """Tests for the forward-only regime tagging guarantee (issue #97)."""
 
@@ -348,6 +349,7 @@ class TestBacktestRegimeForwardOnly:
         expected_tag = engine._get_regime_tag(trade_date, bars_up_to)
 
         assert pos.regime_tag == expected_tag
+
     def test_load_option_chain_falls_back_when_storage_missing_read_option_chain(self, tmp_path):
         """StorageManager.read_option_chain does not exist yet (issue #72).
 
@@ -436,7 +438,7 @@ class TestCanonicalKeyIntegration:
         # the new signed convention)
         mock_chain = {
             "24100_CE_2026-01-13": {"bid": 149, "ask": 151, "option_type": "CE"},  # mid ~150
-            "24200_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},    # mid ~100
+            "24200_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},  # mid ~100
         }
         engine._load_chain_for_position = lambda p, d: mock_chain
 
@@ -557,7 +559,7 @@ class TestBacktestCreditSpreadExitSign:
                     "strike": 24200.0,
                     "option_type": "CE",
                     "action": "BUY",
-                    "entry_price": 90.0,   # Long leg: lower premium (higher strike)
+                    "entry_price": 90.0,  # Long leg: lower premium (higher strike)
                     "quantity": 1,
                     "expiry": date(2026, 1, 13),
                     "filled": True,
@@ -579,7 +581,7 @@ class TestBacktestCreditSpreadExitSign:
         # Chain data with prices at entry levels: short leg at 100, long leg at 90
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},  # mid = 100
-            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},    # mid = 90
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},  # mid = 90
         }
         return pos, chain_data
 
@@ -738,8 +740,8 @@ class TestBacktestCreditSpreadExitSign:
 
         # Prices that make current_value = +5 (past target of -4)
         chain_data = {
-            "24100_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},   # short = 90
-            "24200_CE_2026-01-13": {"bid": 94, "ask": 96, "option_type": "CE"},    # long = 95
+            "24100_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},  # short = 90
+            "24200_CE_2026-01-13": {"bid": 94, "ask": 96, "option_type": "CE"},  # long = 95
         }
         engine._load_chain_for_position = lambda p, d: chain_data
 
@@ -831,7 +833,7 @@ class TestBacktestCreditSpreadExitSign:
         # e.g., long=115, short=95 -> 115 - 95 = 20 >= 16 -> TARGET
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 114, "ask": 116, "option_type": "CE"},  # long = 115
-            "24200_CE_2026-01-13": {"bid": 94, "ask": 96, "option_type": "CE"},     # short = 95
+            "24200_CE_2026-01-13": {"bid": 94, "ask": 96, "option_type": "CE"},  # short = 95
         }
         engine._load_chain_for_position = lambda p, d: chain_data
 
@@ -849,19 +851,27 @@ class TestBacktestCreditSpreadExitSign:
         engine.era_rule = get_era_rule(pos.entry_date)
 
         # Use mid prices from chain
-        mid1 = (chain_data["24100_CE_2026-01-13"]["bid"] + chain_data["24100_CE_2026-01-13"]["ask"]) / 2  # 90
-        mid2 = (chain_data["24200_CE_2026-01-13"]["bid"] + chain_data["24200_CE_2026-01-13"]["ask"]) / 2  # 100
+        mid1 = (
+            chain_data["24100_CE_2026-01-13"]["bid"] + chain_data["24100_CE_2026-01-13"]["ask"]
+        ) / 2  # 90
+        mid2 = (
+            chain_data["24200_CE_2026-01-13"]["bid"] + chain_data["24200_CE_2026-01-13"]["ask"]
+        ) / 2  # 100
 
         exit_prices = {"24100_CE_2026-01-13": mid1, "24200_CE_2026-01-13": mid2}
 
         # Close position at entry prices
-        closed = engine._close_position(pos, "target", datetime(2026, 1, 10, 15, 30), exit_prices, 0.0)
+        closed = engine._close_position(
+            pos, "target", datetime(2026, 1, 10, 15, 30), exit_prices, 0.0
+        )
 
         # Gross P&L should be 0 (exited at entry prices)
         # exit_value = +mid1 - mid2 = +90 - 100 = -10
         # entry_value = net_debit * lot_size = -10 * 65 = -650
         # gross_pnl = exit_value * lot_size - entry_value = -10*65 - (-10*65) = 0
-        assert closed.gross_pnl == 0.0, f"Gross P&L should be 0 at entry prices, got {closed.gross_pnl}"
+        assert closed.gross_pnl == 0.0, (
+            f"Gross P&L should be 0 at entry prices, got {closed.gross_pnl}"
+        )
 
     def test_credit_spread_legacy_positive_stop_price(self):
         """Legacy positive buy-back stop must not stop a credit spread at entry.

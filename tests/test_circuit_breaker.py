@@ -152,10 +152,17 @@ class TestMaxPositionSizePct:
         engine._calculate_entry_costs = lambda p: 0.0
 
         # Provide a bar for ENTRY_DATE so regime check passes (issue #97)
-        bars = [BacktestBar(
-            timestamp=datetime.combine(ENTRY_DATE, datetime.min.time()),
-            symbol="NIFTY", open=24000, high=24100, low=23900, close=24050, volume=1_000_000
-        )]
+        bars = [
+            BacktestBar(
+                timestamp=datetime.combine(ENTRY_DATE, datetime.min.time()),
+                symbol="NIFTY",
+                open=24000,
+                high=24100,
+                low=23900,
+                close=24050,
+                volume=1_000_000,
+            )
+        ]
         engine._process_entries(ENTRY_DATE, "NIFTY", bars)
 
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_position_size_pct"]
@@ -203,10 +210,17 @@ class TestMaxConcentrationPct:
         engine._calculate_entry_costs = lambda p: 0.0
 
         # Provide a bar for ENTRY_DATE so regime check passes (issue #97)
-        bars = [BacktestBar(
-            timestamp=datetime.combine(ENTRY_DATE, datetime.min.time()),
-            symbol="NIFTY", open=24000, high=24100, low=23900, close=24050, volume=1_000_000
-        )]
+        bars = [
+            BacktestBar(
+                timestamp=datetime.combine(ENTRY_DATE, datetime.min.time()),
+                symbol="NIFTY",
+                open=24000,
+                high=24100,
+                low=23900,
+                close=24050,
+                volume=1_000_000,
+            )
+        ]
         engine._process_entries(ENTRY_DATE, "NIFTY", bars)
 
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_concentration_pct"]

@@ -96,7 +96,15 @@ def get_declared_dependencies() -> set[str]:
     deps = data.get("project", {}).get("dependencies", [])
     declared = set()
     for dep in deps:
-        name = dep.split("[")[0].split(">")[0].split("<")[0].split("=")[0].split("~")[0].split("!")[0].strip()
+        name = (
+            dep.split("[")[0]
+            .split(">")[0]
+            .split("<")[0]
+            .split("=")[0]
+            .split("~")[0]
+            .split("!")[0]
+            .strip()
+        )
         declared.add(name.lower().replace("-", "_"))
     return declared
 
@@ -134,8 +142,7 @@ def test_dependency_declarations() -> None:
     # Filter to third-party imports only (not stdlib, not local)
     stdlib_modules = sys.stdlib_module_names if hasattr(sys, "stdlib_module_names") else frozenset()
     third_party_imports = {
-        imp for imp in imports
-        if imp not in stdlib_modules and not imp.startswith("atlas")
+        imp for imp in imports if imp not in stdlib_modules and not imp.startswith("atlas")
     }
 
     # Map imports to distribution names
@@ -162,7 +169,15 @@ def test_scipy_websockets_versions() -> None:
     deps = data.get("project", {}).get("dependencies", [])
     dep_dict = {}
     for dep in deps:
-        name = dep.split("[")[0].split(">")[0].split("<")[0].split("=")[0].split("~")[0].split("!")[0].strip()
+        name = (
+            dep.split("[")[0]
+            .split(">")[0]
+            .split("<")[0]
+            .split("=")[0]
+            .split("~")[0]
+            .split("!")[0]
+            .strip()
+        )
         dep_dict[name.lower()] = dep
 
     # Check scipy version allows Python 3.11

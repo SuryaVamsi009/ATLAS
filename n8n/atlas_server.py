@@ -4,6 +4,7 @@ HTTP server wrapper for ATLAS pipeline scripts.
 Exposes each script as a POST endpoint so n8n HTTP Request nodes can call them,
 giving per-program visibility on the n8n dashboard.
 """
+
 import json
 import subprocess
 import sys
@@ -95,7 +96,9 @@ class AtlasHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, format, *args):
-        sys.stderr.write(f"{self.address_string()} - - [{self.log_date_time_string()}] {format % args}\n")
+        sys.stderr.write(
+            f"{self.address_string()} - - [{self.log_date_time_string()}] {format % args}\n"
+        )
 
 
 if __name__ == "__main__":

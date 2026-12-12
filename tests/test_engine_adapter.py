@@ -484,17 +484,17 @@ class TestEngineAdapterCreditSpreadExitSign:
                     "strike": 24200.0,
                     "option_type": "CE",
                     "action": "BUY",
-                    "entry_price": 90.0,   # Long leg: lower premium (higher strike)
+                    "entry_price": 90.0,  # Long leg: lower premium (higher strike)
                     "quantity": 1,
                     "expiry": date(2026, 1, 13),
                     "filled": True,
                 },
             ],
-            net_debit=-10.0,   # Credit of 10 (long - short = 90 - 100 = -10)
+            net_debit=-10.0,  # Credit of 10 (long - short = 90 - 100 = -10)
             max_profit=10.0,
             max_loss=10.0,
             stop_price=-15.0,  # net_debit * (1 + stop_loss_pct) = -10 * 1.5 = -15
-            target_price=-4.0, # net_debit * (1 - exit_target_pct) = -10 * 0.4 = -4
+            target_price=-4.0,  # net_debit * (1 - exit_target_pct) = -10 * 0.4 = -4
             time_exit_date=date(2026, 1, 11),
             regime_tag="era_2026_jan_onward",
             leg_fill_status="both",
@@ -504,7 +504,7 @@ class TestEngineAdapterCreditSpreadExitSign:
         # current_value = long - short = 90 - 100 = -10 (matches net_debit)
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},  # Short leg ~100
-            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},   # Long leg ~90
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},  # Long leg ~90
         }
         return pos, chain_data
 
@@ -535,17 +535,17 @@ class TestEngineAdapterCreditSpreadExitSign:
                     "strike": 24200.0,
                     "option_type": "CE",
                     "action": "SELL",
-                    "entry_price": 90.0,   # Short leg: lower premium (higher strike)
+                    "entry_price": 90.0,  # Short leg: lower premium (higher strike)
                     "quantity": 1,
                     "expiry": date(2026, 1, 13),
                     "filled": True,
                 },
             ],
-            net_debit=10.0,   # Debit of 10 (long - short = 100 - 90 = 10)
+            net_debit=10.0,  # Debit of 10 (long - short = 100 - 90 = 10)
             max_profit=10.0,
             max_loss=10.0,
-            stop_price=5.0,   # net_debit * (1 - stop_loss_pct) = 10 * 0.5 = 5
-            target_price=16.0,# net_debit + max_profit * exit_target_pct = 10 + 6 = 16
+            stop_price=5.0,  # net_debit * (1 - stop_loss_pct) = 10 * 0.5 = 5
+            target_price=16.0,  # net_debit + max_profit * exit_target_pct = 10 + 6 = 16
             time_exit_date=date(2026, 1, 11),
             regime_tag="era_2026_jan_onward",
             leg_fill_status="both",
@@ -553,7 +553,7 @@ class TestEngineAdapterCreditSpreadExitSign:
 
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 99, "ask": 101, "option_type": "CE"},  # Long leg ~100
-            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},   # Short leg ~90
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},  # Short leg ~90
         }
         return pos, chain_data
 
@@ -595,7 +595,7 @@ class TestEngineAdapterCreditSpreadExitSign:
         # Prices that make current_value = -15 (at stop level)
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 129, "ask": 131, "option_type": "CE"},  # Short ~130
-            "24200_CE_2026-01-13": {"bid": 114, "ask": 116, "option_type": "CE"},   # Long ~115
+            "24200_CE_2026-01-13": {"bid": 114, "ask": 116, "option_type": "CE"},  # Long ~115
         }
         engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
 
@@ -626,7 +626,7 @@ class TestEngineAdapterCreditSpreadExitSign:
         # short=50, long=46 -> current_value = 46 - 50 = -4
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 49, "ask": 51, "option_type": "CE"},  # Short ~50
-            "24200_CE_2026-01-13": {"bid": 45, "ask": 47, "option_type": "CE"},   # Long ~46
+            "24200_CE_2026-01-13": {"bid": 45, "ask": 47, "option_type": "CE"},  # Long ~46
         }
         engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
 
@@ -689,7 +689,7 @@ class TestEngineAdapterCreditSpreadExitSign:
         # long=60, short=55 -> current_value = 60 - 55 = 5
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 59, "ask": 61, "option_type": "CE"},  # Long ~60
-            "24200_CE_2026-01-13": {"bid": 54, "ask": 56, "option_type": "CE"},   # Short ~55
+            "24200_CE_2026-01-13": {"bid": 54, "ask": 56, "option_type": "CE"},  # Short ~55
         }
         engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
 
@@ -712,7 +712,7 @@ class TestEngineAdapterCreditSpreadExitSign:
 
         chain_data = {
             "24100_CE_2026-01-13": {"bid": 109, "ask": 111, "option_type": "CE"},  # Long ~110
-            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},    # Short ~90
+            "24200_CE_2026-01-13": {"bid": 89, "ask": 91, "option_type": "CE"},  # Short ~90
         }
         engine.data_adapter.load_option_chain = lambda sym, exp, d: chain_data
 
@@ -728,15 +728,21 @@ class TestEngineAdapterCreditSpreadExitSign:
         engine = AdaptiveBacktestEngine(spec, adapter, initial_capital=1_000_000)
         engine.era_rule = get_era_rule(pos.entry_date)
 
-        mid1 = (chain_data["24100_CE_2026-01-13"]["bid"] + chain_data["24100_CE_2026-01-13"]["ask"]) / 2  # 90
-        mid2 = (chain_data["24200_CE_2026-01-13"]["bid"] + chain_data["24200_CE_2026-01-13"]["ask"]) / 2  # 100
+        mid1 = (
+            chain_data["24100_CE_2026-01-13"]["bid"] + chain_data["24100_CE_2026-01-13"]["ask"]
+        ) / 2  # 90
+        mid2 = (
+            chain_data["24200_CE_2026-01-13"]["bid"] + chain_data["24200_CE_2026-01-13"]["ask"]
+        ) / 2  # 100
 
         exit_prices = {"24100_CE_2026-01-13": mid1, "24200_CE_2026-01-13": mid2}
 
         closed = engine._close_position(pos, "target", datetime(2026, 1, 10, 15, 30), exit_prices)
 
         # Gross P&L should be 0 (exited at entry prices)
-        assert closed.gross_pnl == 0.0, f"Gross P&L should be 0 at entry prices, got {closed.gross_pnl}"
+        assert closed.gross_pnl == 0.0, (
+            f"Gross P&L should be 0 at entry prices, got {closed.gross_pnl}"
+        )
 
     def test_credit_spread_legacy_positive_stop_price(self):
         """Legacy positive buy-back stop (stop_price=15) must not stop at entry."""
@@ -792,6 +798,7 @@ class TestEngineAdapterCreditSpreadExitSign:
         result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
         assert result is not None, "Stop should trigger past the buy-back level"
         assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
+
 
 if __name__ == "__main__":
     import pytest
