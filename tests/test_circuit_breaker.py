@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from atlas.backtest.engine import BacktestEngine, Position, leg_key
+from atlas.backtest.engine import BacktestBar, BacktestEngine, Position, leg_key
 from atlas.quant.strategy_spec import (
     LegSpec,
     OptionType,
@@ -151,7 +151,12 @@ class TestMaxPositionSizePct:
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
 
-        engine._process_entries(ENTRY_DATE, "NIFTY", [])
+        # Provide a bar for ENTRY_DATE so regime check passes (issue #97)
+        bars = [BacktestBar(
+            timestamp=datetime.combine(ENTRY_DATE, datetime.min.time()),
+            symbol="NIFTY", open=24000, high=24100, low=23900, close=24050, volume=1_000_000
+        )]
+        engine._process_entries(ENTRY_DATE, "NIFTY", bars)
 
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_position_size_pct"]
         assert not skips
@@ -192,12 +197,17 @@ class TestMaxConcentrationPct:
         )
         engine.open_positions.append(make_position(net_debit=100.0))
         engine._get_entry_prices = lambda legs, d: {
-            f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
+            leg_key(leg.strike, leg.option_type.value, leg.expiry): 100.0 for leg in legs
         }
         engine._check_liquidity = lambda legs, d: True
         engine._calculate_entry_costs = lambda p: 0.0
 
-        engine._process_entries(ENTRY_DATE, "NIFTY", [])
+        # Provide a bar for ENTRY_DATE so regime check passes (issue #97)
+        bars = [BacktestBar(
+            timestamp=datetime.combine(ENTRY_DATE, datetime.min.time()),
+            symbol="NIFTY", open=24000, high=24100, low=23900, close=24050, volume=1_000_000
+        )]
+        engine._process_entries(ENTRY_DATE, "NIFTY", bars)
 
         skips = [s for s in engine.skipped_entries if s["reason"] == "max_concentration_pct"]
         assert not skips
