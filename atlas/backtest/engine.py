@@ -307,6 +307,7 @@ class BacktestResult:
     data_end: date
     era_rules_used: list[str]
     config_hash: str
+    data_source: str = "unknown"
     trades: list[ClosedTrade] = field(default_factory=list)
     equity_curve: list[tuple[date, float]] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
@@ -358,6 +359,7 @@ class BacktestEngine:
     ):
         self.spec = spec
         self.data_loader = data_loader
+        self.data_source = getattr(data_loader, "data_source", "unknown")
         self.cost_config = cost_config
         self.initial_capital = initial_capital
         self.random_seed = random_seed
@@ -1180,6 +1182,7 @@ class BacktestEngine:
             data_end=end,
             era_rules_used=list({get_era_rule(d).name for d in [start, end]}),
             config_hash="",  # TODO: hash of cost_config + spec
+            data_source=self.data_source,
             trades=self.closed_trades,
             equity_curve=self.equity_curve,
             metrics=self._calculate_metrics(),

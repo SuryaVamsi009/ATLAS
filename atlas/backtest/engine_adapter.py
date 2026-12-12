@@ -566,6 +566,7 @@ class AdaptiveBacktestEngine:
             data_end=end,
             era_rules_used=list({get_era_rule(d).name for d in [start, end]}),
             config_hash="",
+            data_source=self.data_adapter.data_source,
             trades=self.closed_trades,
             equity_curve=self.equity_curve,
             metrics=self._calculate_metrics(),

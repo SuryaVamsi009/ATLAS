@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import pytest
+
 from atlas.backtest.data_adapter import (
     BacktestDataAdapter,
+    FyersDataUnavailableError,
     create_backtest_adapter,
     make_data_loader,
 )
@@ -213,6 +216,28 @@ class TestBacktestEraBoundary:
 
 
 class TestBacktestMockAdapterFeatures:
+    def test_explicit_mock_adapter_has_explicit_data_source(self):
+        adapter = create_backtest_adapter(use_mock=True)
+        assert adapter.use_mock is True
+        assert adapter.data_source == "mock"
+
+        result = make_engine(make_spec()).run(date(2026, 1, 1), date(2026, 1, 2))
+        assert result.data_source == "mock"
+
+    def test_fyers_initialization_failure_is_not_silently_mapped_to_mock(self, monkeypatch):
+        def broken_loader(*args, **kwargs):
+            raise ValueError("missing Fyers credentials")
+
+        monkeypatch.setattr(
+            "atlas.backtest.data_adapter.FyersLoader",
+            broken_loader,
+        )
+
+        with pytest.raises(FyersDataUnavailableError, match="initialization failed") as exc_info:
+            create_backtest_adapter(use_fyers=True)
+
+        assert isinstance(exc_info.value.__cause__, ValueError)
+
     def test_mock_underlying_bars_are_weekday_only(self):
         adapter = create_backtest_adapter(use_mock=True)
         bars = adapter.load_underlying_bars("NIFTY", "1d", date(2026, 1, 1), date(2026, 1, 10))
@@ -348,12 +373,9 @@ class TestBacktestRegimeForwardOnly:
         expected_tag = engine._get_regime_tag(trade_date, bars_up_to)
 
         assert pos.regime_tag == expected_tag
-    def test_load_option_chain_falls_back_when_storage_missing_read_option_chain(self, tmp_path):
-        """StorageManager.read_option_chain does not exist yet (issue #72).
 
-        load_option_chain must not crash with AttributeError; it should fall
-        back to the mock chain and still return canonical keys.
-        """
+    def test_live_option_chain_does_not_silently_fall_back_to_mock(self, tmp_path):
+        """Missing live/storage chain data must raise instead of generating mock data."""
         from atlas.quant.storage import StorageManager
 
         class _DummyCollector:
@@ -364,13 +386,8 @@ class TestBacktestRegimeForwardOnly:
             option_chain_collector=_DummyCollector(),
             use_mock=False,
         )
-        chain = adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
-        assert len(chain) > 0
-        # Canonical key format (with expiry) is returned even via the fallback
-        assert "24000_CE_2026-01-13" in chain
-        c = chain["24000_CE_2026-01-13"]
-        assert c["bid"] > 0
-        assert c["ask"] > c["bid"]
+        with pytest.raises(RuntimeError, match="refusing to substitute synthetic mock data"):
+            adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
 
 
 class TestCanonicalKeyIntegration:
