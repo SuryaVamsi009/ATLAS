@@ -228,6 +228,34 @@ class TestBacktestMockAdapterFeatures:
 
         assert adapter.data_source == "live"
 
+    def test_option_chain_loading_does_not_overwrite_live_source(self):
+        class _LiveLoader:
+            def load(self, symbol, timeframe, start, end):
+                return []
+
+        class _StoredChain:
+            def read_option_chain(self, underlying, trade_date, expiry):
+                return {
+                    "24000_CE_2026-01-13": {
+                        "strike": 24000,
+                        "option_type": "CE",
+                        "expiry": expiry,
+                        "bid": 100,
+                        "ask": 102,
+                    }
+                }
+
+        adapter = BacktestDataAdapter(
+            underlying_loader=_LiveLoader(),
+            storage=_StoredChain(),
+            use_mock=False,
+            data_source="fyers",
+        )
+
+        adapter.load_option_chain("NIFTY", date(2026, 1, 13), date(2026, 1, 5))
+
+        assert adapter.data_source == "fyers"
+
     def test_explicit_mock_adapter_has_explicit_data_source(self):
         adapter = create_backtest_adapter(use_mock=True)
         assert adapter.use_mock is True

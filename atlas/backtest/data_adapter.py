@@ -137,7 +137,6 @@ class BacktestDataAdapter:
                     f"{underlying} expiry {expiry.isoformat()} on "
                     f"{trade_date.isoformat()}; refusing to substitute synthetic mock data"
                 )
-            self.data_source = "storage"
 
         self._chain_cache[cache_key] = chain
         return chain
