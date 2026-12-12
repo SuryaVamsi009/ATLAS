@@ -793,7 +793,6 @@ class TestEngineAdapterCreditSpreadExitSign:
         assert result is not None, "Stop should trigger past the buy-back level"
         assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
 
-
 if __name__ == "__main__":
     import pytest
 
