@@ -1062,7 +1062,15 @@ class BacktestEngine:
             total_costs=exit_costs,
             total_slippage=exit_slippage,
             regime_tag=pos.regime_tag,
-            dte_at_entry=0,  # TODO: calculate
+            dte_at_entry=(
+                min(
+                    date.fromisoformat(leg["expiry"])
+                    if isinstance(leg["expiry"], str)
+                    else leg["expiry"]
+                    for leg in pos.legs
+                )
+                - pos.entry_date
+            ).days,
             days_held=days_held,
             max_adverse=max_adverse,
             max_favorable=max_favorable,

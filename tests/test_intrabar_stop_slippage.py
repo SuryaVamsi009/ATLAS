@@ -282,6 +282,18 @@ class TestStopFillPriceRecordedOnClosedTrade:
         )
         assert closed.stop_fill_price == 0.0
 
+    def test_close_position_records_days_to_expiry_at_entry(self):
+        # Issue #158: dte_at_entry was hardcoded to 0. Entry 2026-01-05,
+        # nearest leg expiry 2026-01-13, so DTE at entry is 8 days.
+        engine = engine_with_era(make_engine(intrabar_stop_slippage_bps=10.0))
+        pos = make_position(net_debit=100.0, stop_price=50.0)
+        engine._load_chain_for_position = lambda p, d: chain_at(40.0)
+        exit_prices = {leg_key(24100.0, "CE", EXPIRY): 40.0}
+        closed = engine._close_position(
+            pos, "stop", datetime(2026, 1, 10, 15, 30), exit_prices, 49.95
+        )
+        assert closed.dte_at_entry == 8
+
 
 class TestTargetExitsUnaffected:
     def test_target_exit_records_zero_stop_fill_price(self):
