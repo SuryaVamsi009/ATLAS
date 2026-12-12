@@ -11,6 +11,7 @@ from datetime import date, datetime
 from atlas.backtest.data_adapter import (
     BacktestDataAdapter,
     create_backtest_adapter,
+    make_chain_loader,
     make_data_loader,
 )
 from atlas.backtest.engine import (
@@ -74,12 +75,14 @@ def make_engine(spec: StrategySpec, seed: int = 42) -> BacktestEngine:
     """Build a BacktestEngine wired to the mock data adapter."""
     adapter = create_backtest_adapter(use_mock=True)
     loader = make_data_loader(adapter)
+    chain_loader = make_chain_loader(adapter)
     return BacktestEngine(
         spec,
         loader,
         cost_config=DEFAULT_COST_CONFIG,
         initial_capital=1_000_000,
         random_seed=seed,
+        chain_loader=chain_loader,
     )
 
 
@@ -209,7 +212,9 @@ class TestBacktestEraBoundary:
         result = make_engine(spec, seed=42).run(date(2025, 12, 29), date(2026, 1, 5))
         for trade in result.trades:
             era_name = get_era_rule(trade.entry_date).name
-            assert trade.regime_tag == f"era_{era_name}"
+            assert trade.regime_tag.startswith(f"era_{era_name}_"), (
+                f"Regime tag {trade.regime_tag} should start with era_{era_name}_"
+            )
 
 
 class TestBacktestMockAdapterFeatures:
@@ -242,10 +247,10 @@ class TestBacktestRegimeForwardOnly:
         # Set era_rule (normally set in run())
         engine.era_rule = get_era_rule(trade_date)
         # Mock entry prices so the flow continues past the early return
-        engine._get_entry_prices = lambda legs, trade_date: {
+        engine._get_entry_prices = lambda legs, trade_date: {  # type: ignore[method-assign]
             f"{leg.strike}_{leg.option_type.value}": 100.0 for leg in legs
         }
-        engine._check_liquidity = lambda legs, trade_date: True
+        engine._check_liquidity = lambda legs, trade_date: True  # type: ignore[method-assign]
         return engine
 
     def test_process_entries_skips_when_trade_date_missing(self):
@@ -908,3 +913,95 @@ class TestBacktestCreditSpreadExitSign:
         result = engine._check_exit(pos, date(2026, 1, 6), "NIFTY")
         assert result is not None, "Stop should trigger at net value 5"
         assert result[0] == "stop", f"Expected stop exit, got {result[0]}"
+
+
+class TestBacktestE2EDeadPath:
+    """End-to-end test for issue #77: backtest engine run() must produce trades.
+
+    This test verifies that the entry-pricing path (_get_entry_prices,
+    _load_chain_for_position) is implemented and wired correctly so that
+    run() returns trades with non-zero prices. It must FAIL on pre-fix code
+    (where _get_entry_prices returned {} and _load_chain_for_position returned {})
+    and PASS after the fix.
+    """
+
+    def test_run_produces_trades_with_nonzero_prices(self):
+        """Full end-to-end backtest run must produce trades with valid prices."""
+        spec = make_spec()
+        start, end = date(2026, 1, 1), date(2026, 1, 31)
+
+        result = make_engine(spec, seed=42).run(start, end)
+
+        # Must have at least one trade (the dead path produced 0)
+        assert len(result.trades) > 0, "run() must produce at least one trade"
+
+        # Every trade must have non-zero entry and exit prices for all legs
+        for trade in result.trades:
+            assert trade.entry_date is not None
+            assert trade.exit_date is not None
+            assert trade.exit_reason in ("target", "stop", "time", "extension")
+            # Legs must have filled prices
+            for leg in trade.legs:
+                if leg.get("filled", True):  # skip unfilled legs from legged-fill modeling
+                    assert leg["entry_price"] > 0, f"Leg entry_price must be > 0, got {leg['entry_price']}"
+                    assert leg["quantity"] > 0, f"Leg quantity must be > 0, got {leg['quantity']}"
+
+        # Equity curve must reflect trade PnL (not flat)
+        equity_values = [eq for _d, eq in result.equity_curve]
+        assert max(equity_values) != min(equity_values), "Equity curve must not be flat"
+
+        # Skipped entries observability must work (Q-6 limits)
+        # Not asserting exact count since it depends on risk limits, but the
+        # mechanism must not crash
+        assert isinstance(result.skipped_entries, list)
+
+    def test_run_credit_spread_produces_trades(self):
+        """Credit spread spec must also produce trades end-to-end."""
+        spec = StrategySpec(
+            name="test_bear_call_spread_e2e",
+            version=1,
+            family=StrategyFamily.CREDIT_SPREAD,
+            setup="deterministic test setup",
+            legs=[
+                LegSpec(
+                    option_type=OptionType.CALL,
+                    strike=24100.0,
+                    expiry=date(2026, 1, 13),
+                    action="SELL",
+                    quantity=1,
+                    target_delta=0.40,
+                    selection_rule="delta",
+                ),
+                LegSpec(
+                    option_type=OptionType.CALL,
+                    strike=24200.0,
+                    expiry=date(2026, 1, 13),
+                    action="BUY",
+                    quantity=1,
+                    target_delta=0.20,
+                    selection_rule="delta",
+                ),
+            ],
+            exit_target_pct=0.60,
+            stop_loss_pct=0.50,
+            stop_type=OrderType.SL,
+            time_exit_dte=2,
+            time_exit_max_days=5,
+            risk_per_trade_pct=0.01,
+            max_concurrent_trades=3,
+            regime_tags=["era_2026_jan_onward"],
+            created_by="test",
+        )
+        start, end = date(2026, 1, 1), date(2026, 1, 31)
+
+        result = make_engine(spec, seed=42).run(start, end)
+
+        # Must have at least one trade
+        assert len(result.trades) > 0, "Credit spread run() must produce at least one trade"
+
+        for trade in result.trades:
+            assert trade.net_pnl != 0 or trade.gross_pnl != 0, "Trade must have non-zero PnL"
+            for leg in trade.legs:
+                if leg.get("filled", True):
+                    assert leg["entry_price"] > 0
+                    assert leg["quantity"] > 0

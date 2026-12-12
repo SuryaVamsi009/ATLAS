@@ -377,7 +377,7 @@ def create_backtest_adapter(
 
 
 # ---------------------------------------------------------------------------
-# Data Loader Function for BacktestEngine
+# Data Loader Functions for BacktestEngine
 # ---------------------------------------------------------------------------
 
 
@@ -386,6 +386,19 @@ def make_data_loader(adapter: BacktestDataAdapter) -> Callable:
 
     def loader(symbol: str, timeframe: str, start: date, end: date) -> list[BacktestBar]:
         return adapter.load_underlying_bars(symbol, timeframe, start, end)
+
+    return loader
+
+
+def make_chain_loader(adapter: BacktestDataAdapter) -> Callable:
+    """Create a chain_loader function compatible with BacktestEngine.
+
+    Signature: (underlying: str, expiry: date, trade_date: date) -> dict
+    Returns option chain keyed by canonical leg_key.
+    """
+
+    def loader(underlying: str, expiry: date, trade_date: date) -> dict:
+        return adapter.load_option_chain(underlying, expiry, trade_date)
 
     return loader
 

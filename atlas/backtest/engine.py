@@ -355,9 +355,12 @@ class BacktestEngine:
         max_concentration_pct: float = 1.0,
         circuit_breaker_max_dd_pct: float | None = None,
         max_concurrent_positions: int = 10,
+        # Option chain loader for entry/exit pricing
+        chain_loader: Callable | None = None,  # Function(underlying, expiry, trade_date) -> dict
     ):
         self.spec = spec
         self.data_loader = data_loader
+        self.chain_loader = chain_loader
         self.cost_config = cost_config
         self.initial_capital = initial_capital
         self.random_seed = random_seed
@@ -403,9 +406,8 @@ class BacktestEngine:
             underlying_symbol, "1d", start_date, end_date + timedelta(days=30)
         )
 
-        # Load option chain data for all relevant expiries/strikes
-        # In practice, this would load from partitioned parquet
-        # For now, we simulate with the data_loader
+        # Store for _get_entry_prices to find next trading day
+        self.current_underlying_bars = underlying_bars
 
         # Main replay loop: iterate through each trading day
         trading_days = self._get_trading_days(underlying_bars, start_date, end_date)
@@ -614,9 +616,52 @@ class BacktestEngine:
 
     def _load_chain_for_position(self, pos: Position, trade_date: date) -> dict:
         """Load option chain data for position's legs on trade_date."""
-        # This would load from parquet partitions in production
-        # For now, return empty - needs data layer integration
-        return {}
+        if not self.chain_loader:
+            return {}
+        underlying = getattr(pos.spec, "underlying", "NIFTY")
+        # Collect unique expiries from position legs
+        expiries = {leg["expiry"] for leg in pos.legs}
+        chain = {}
+        for expiry in expiries:
+            chain.update(self.chain_loader(underlying, expiry, trade_date))
+        return chain
+
+    def _get_next_trading_day(self, trade_date: date, underlying_bars: list[BacktestBar]) -> date | None:
+        """Find the next trading day after trade_date from underlying bars."""
+        for bar in underlying_bars:
+            if bar.timestamp.date() > trade_date:
+                return bar.timestamp.date()
+        return None
+
+    def _get_entry_prices(self, legs: list[LegSpec], trade_date: date) -> dict:
+        """Get entry prices for legs at next session open."""
+        if not self.chain_loader or not hasattr(self, "current_underlying_bars"):
+            return {}
+        underlying = getattr(self.spec, "underlying", "NIFTY")
+        next_day = self._get_next_trading_day(trade_date, self.current_underlying_bars)
+        if not next_day:
+            return {}
+        # Collect unique expiries from legs
+        expiries = {leg.expiry for leg in legs}
+        chain = {}
+        for expiry in expiries:
+            chain.update(self.chain_loader(underlying, expiry, next_day))
+        # Return mid prices keyed by canonical leg_key
+        entry_prices = {}
+        for leg in legs:
+            key = leg_key(leg.strike, leg.option_type.value, leg.expiry)
+            leg_data = chain.get(key)
+            if leg_data:
+                bid = leg_data.get("bid", 0)
+                ask = leg_data.get("ask", 0)
+                if bid > 0 and ask > 0:
+                    entry_prices[key] = (bid + ask) / 2
+                elif leg_data.get("last", 0) > 0:
+                    entry_prices[key] = leg_data["last"]
+        # Store entry time for the position
+        if entry_prices:
+            entry_prices["entry_time"] = datetime.combine(next_day, datetime.min.time().replace(hour=9, minute=15))
+        return entry_prices
 
     def _process_entries(
         self, trade_date: date, underlying_symbol: str, underlying_bars: list
@@ -825,11 +870,6 @@ class BacktestEngine:
         # TODO: Implement delta-based strike selection, expiry selection
         # For now, return spec legs as-is
         return self.spec.legs
-
-    def _get_entry_prices(self, legs: list[LegSpec], trade_date: date) -> dict:
-        """Get entry prices for legs at next session open."""
-        # TODO: Load from option chain snapshots
-        return {}
 
     def _check_liquidity(self, legs: list[LegSpec], trade_date: date) -> bool:
         """Check OI, volume, spread filters."""
